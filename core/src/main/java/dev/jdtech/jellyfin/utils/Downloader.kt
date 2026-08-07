@@ -16,4 +16,14 @@ interface Downloader {
     suspend fun deleteItem(item: FindroidItem, source: FindroidSource)
 
     suspend fun getProgress(downloadId: Long?): Pair<Int, Int>
+
+    /**
+     * Like [getProgress], but `null` means DownloadManager has no row for [downloadId] — it does
+     * NOT mean the download failed. [getProgress] reports both as `STATUS_FAILED`, which makes a
+     * download the user cleared from the notification shade indistinguishable from a real failure.
+     */
+    suspend fun getDownloadInfo(downloadId: Long): DownloadInfo?
 }
+
+/** [progress] is 0..100, or -1 while the total size is still unknown. */
+data class DownloadInfo(val status: Int, val progress: Int)

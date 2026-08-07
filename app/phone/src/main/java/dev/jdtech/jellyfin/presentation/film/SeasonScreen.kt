@@ -73,6 +73,11 @@ fun SeasonScreen(
 
     LaunchedEffect(true) { viewModel.loadSeason(seasonId = seasonId) }
 
+    // Re-attach to a sequential queue batch that is still running for this season, e.g. after
+    // navigating away and back. Without this the screen shows no progress card and re-offers the
+    // download button as if nothing had been queued.
+    LaunchedEffect(state.episodes) { downloaderViewModel.updateMany(state.episodes) }
+
     ObserveAsEvents(downloaderViewModel.events) {
         // As episodes are downloaded, reload season to render
         // the download badges
@@ -166,7 +171,9 @@ private fun SeasonScreenLayout(
                     val isSeasonDownloaded = state.episodes.any { it.isDownloaded() }
                     // Only want to show the download button if any episodes still haven't
                     // been downloaded
-                    val canSeasonBeDownloaded = state.episodes.any { it.canDownload } && !state.episodes.all { it.isDownloaded() }
+                    val canSeasonBeDownloaded =
+                        state.episodes.any { it.canDownload } &&
+                            !state.episodes.all { it.isDownloaded() }
                     ItemButtonsBar(
                         item = season,
                         downloaderState = downloaderState,

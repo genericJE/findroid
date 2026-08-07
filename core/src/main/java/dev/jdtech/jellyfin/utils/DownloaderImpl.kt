@@ -247,6 +247,28 @@ class DownloaderImpl(
         return Pair(downloadStatus, progress)
     }
 
+    override suspend fun getDownloadInfo(downloadId: Long): DownloadInfo? {
+        downloadManager.query(DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val totalBytes =
+                cursor.getLong(
+                    cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                )
+            val downloadedBytes =
+                cursor.getLong(
+                    cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                )
+            val progress =
+                when {
+                    status == DownloadManager.STATUS_SUCCESSFUL -> 100
+                    totalBytes > 0 -> downloadedBytes.times(100).div(totalBytes).toInt()
+                    else -> -1
+                }
+            return DownloadInfo(status = status, progress = progress)
+        }
+    }
+
     private fun downloadExternalMediaStreams(
         item: FindroidItem,
         source: FindroidSource,

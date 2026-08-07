@@ -1,0 +1,434 @@
+package dev.jdtech.jellyfin.utils
+
+import android.app.DownloadManager
+import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.database.ServerDatabaseDao
+import dev.jdtech.jellyfin.models.FindroidItem
+import dev.jdtech.jellyfin.models.UiText
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import timber.log.Timber
+
+/**
+ * Because the sequential preference being off bypasses the queue entirely (see
+ * [DownloadQueue.submit]), the queue is unconditionally sequential: at most one download is ever in
+ * flight, which means the dispatcher coroutine can double as the progress poller.
+ */
+class DownloadQueueImpl(
+    private val database: ServerDatabaseDao,
+    private val appPreferences: AppPreferences,
+    private val downloader: Downloader,
+) : DownloadQueue {
+
+    private class Entry(
+        val batchId: UUID,
+        val item: FindroidItem,
+        val sourceId: String,
+        val storageIndex: Int,
+        var status: DownloadEntryStatus = DownloadEntryStatus.QUEUED,
+        var progress: Int = -1,
+        var downloadId: Long? = null,
+        var errorText: UiText? = null,
+        var job: Job? = null,
+    ) {
+        val itemId: UUID
+            get() = item.id
+    }
+
+    // Process lifetime scope; never cancelled, so nothing needs to be injected. The exception
+    // handler is required: an unhandled failure in a child of a bare SupervisorJob is not
+    // swallowed, it reaches the thread's default handler and crashes the app.
+    private val scope =
+        CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.Default +
+                CoroutineExceptionHandler { _, e -> Timber.e(e, "Download queue coroutine failed") }
+        )
+
+    private val mutex = Mutex()
+
+    /** Insertion order IS queue order. Keyed by item id, which is also the dedupe key. */
+    private val entries = LinkedHashMap<UUID, Entry>()
+
+    private val batchTotals = LinkedHashMap<UUID, Int>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var pruneJob: Job? = null
+
+    private val _state = MutableStateFlow(DownloadQueueState())
+    override val state = _state.asStateFlow()
+
+    init {
+        scope.launch {
+            while (true) {
+                wake.receive()
+                // Per iteration containment: one thrown exception must never wedge the dispatcher
+                // for the rest of the process lifetime.
+                try {
+                    drain()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "Download queue drain failed")
+                }
+            }
+        }
+    }
+
+    override suspend fun submit(requests: List<DownloadRequest>): SubmitOutcome {
+        // Read per call, never cached: preferences are not reactive in this app, so reading once at
+        // construction would make the toggle require an app restart.
+        if (!appPreferences.getValue(appPreferences.downloadSequential)) {
+            return SubmitOutcome.Bypassed
+        }
+        val batchId = UUID.randomUUID()
+        var accepted = 0
+        val outcome =
+            mutex.withLock {
+                pruneJob?.cancel()
+                pruneTerminalBatchesLocked()
+                for (request in requests) {
+                    val existing = entries[request.item.id]
+                    if (existing != null && !existing.status.isTerminal) continue
+                    // put() on an existing key keeps its original position, which is what the
+                    // retry path wants.
+                    entries[request.item.id] =
+                        Entry(
+                            batchId = batchId,
+                            item = request.item,
+                            sourceId = request.sourceId,
+                            storageIndex = request.storageIndex,
+                        )
+                    accepted++
+                }
+                val result =
+                    if (accepted > 0) {
+                        batchTotals[batchId] = accepted
+                        SubmitOutcome.Queued(batchId, accepted)
+                    } else {
+                        // Every request is already live in an earlier batch. A batch id with no
+                        // entries can never gain any and the caller would observe it forever, so
+                        // hand back the batch that actually owns the work.
+                        val owner = requests.firstNotNullOfOrNull { entries[it.item.id] }
+                        if (owner != null) {
+                            SubmitOutcome.Queued(
+                                batchId = owner.batchId,
+                                accepted = batchTotals[owner.batchId] ?: 1,
+                                isNewBatch = false,
+                            )
+                        } else {
+                            SubmitOutcome.Bypassed
+                        }
+                    }
+                publishLocked()
+                result
+            }
+        wake.trySend(Unit)
+        return outcome
+    }
+
+    override suspend fun cancel(itemIds: Set<UUID>) {
+        // Remove under the lock FIRST, so selectNextLocked() cannot pick a victim and awaitTerminal
+        // sees the identity mismatch and bails out immediately.
+        val victims =
+            mutex.withLock {
+                val removed = itemIds.mapNotNull { entries.remove(it) }
+                if (removed.isNotEmpty()) {
+                    dropOrphanedBatchTotalsLocked()
+                    publishLocked()
+                }
+                removed.filterNot { it.status == DownloadEntryStatus.SUCCEEDED }
+            }
+        removeVictims(victims)
+    }
+
+    override suspend fun cancelBatch(batchId: UUID) {
+        val victims =
+            mutex.withLock {
+                val removed = entries.values.filter { it.batchId == batchId }
+                removed.forEach { entries.remove(it.itemId) }
+                batchTotals.remove(batchId)
+                if (removed.isNotEmpty()) publishLocked()
+                // A succeeded entry's file is already on disk, and its sources row still carries
+                // the download id, so cancelDownload() would find it and deleteItem() it. Cancel
+                // means stop, not delete what has already finished.
+                removed.filterNot { it.status == DownloadEntryStatus.SUCCEEDED }
+            }
+        removeVictims(victims)
+    }
+
+    private suspend fun removeVictims(victims: List<Entry>) {
+        victims.forEach { it.job?.cancel(CancellationException("Cancelled by user")) }
+        for (victim in victims) {
+            // A still queued entry was never handed to downloadItem, so there is nothing of ours
+            // to cancel. Skipping it also keeps the fallback lookup below from finding a sources
+            // row left by some unrelated, already finished download and deleting it.
+            if (victim.status == DownloadEntryStatus.QUEUED) continue
+            // Prefer the id the queue knows. Fall back to the sources row that downloadItem writes
+            // after enqueueing, which covers a cancel that landed mid prepare — without it that
+            // download would run to completion orphaned.
+            val downloadId =
+                victim.downloadId
+                    ?: withContext(Dispatchers.IO) {
+                        database
+                            .getSources(victim.itemId)
+                            .firstOrNull { it.id == victim.sourceId }
+                            ?.downloadId
+                    }
+            if (downloadId != null) {
+                try {
+                    downloader.cancelDownload(victim.item, downloadId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to cancel download")
+                }
+            }
+        }
+        wake.trySend(Unit)
+    }
+
+    private suspend fun drain() {
+        while (true) {
+            val entry =
+                mutex.withLock { selectNextLocked() }
+                    ?: run {
+                        scheduleIdlePrune()
+                        return
+                    }
+            try {
+                val job = scope.launch { prepare(entry) }
+                mutex.withLock { entry.job = job }
+                // join() does not rethrow the joined job's cancellation, so a user cancel simply
+                // lets the dispatcher move on to the next entry.
+                job.join()
+                awaitTerminal(entry)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Download queue entry failed")
+            } finally {
+                // Safety net: an entry left non terminal would make selectNextLocked() return null
+                // forever and stall every future download.
+                mutex.withLock {
+                    if (entries[entry.itemId] === entry && !entry.status.isTerminal) {
+                        entry.status = DownloadEntryStatus.FAILED
+                        if (entry.errorText == null) {
+                            entry.errorText = UiText.StringResource(CoreR.string.download_failed)
+                        }
+                        publishLocked()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Caller holds [mutex]. Flips the chosen entry to PREPARING so it cannot be picked twice. */
+    private fun selectNextLocked(): Entry? {
+        val busy =
+            entries.values.any { !it.status.isTerminal && it.status != DownloadEntryStatus.QUEUED }
+        if (busy) return null
+        return entries.values
+            .firstOrNull { it.status == DownloadEntryStatus.QUEUED }
+            ?.also {
+                it.status = DownloadEntryStatus.PREPARING
+                publishLocked()
+            }
+    }
+
+    private suspend fun prepare(entry: Entry) {
+        // Re-resolve at dequeue time: the caller's snapshot may be minutes old by now.
+        if (isAlreadyDownloaded(entry)) {
+            mutex.withLock {
+                if (entries[entry.itemId] === entry) {
+                    entry.status = DownloadEntryStatus.SUCCEEDED
+                    entry.progress = 100
+                    publishLocked()
+                }
+            }
+            return
+        }
+
+        val result =
+            try {
+                downloader.downloadItem(entry.item, entry.sourceId, entry.storageIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e)
+                Pair(-1L, UiText.StringResource(CoreR.string.unknown_error))
+            }
+
+        val orphanId =
+            mutex.withLock {
+                if (entries[entry.itemId] !== entry) {
+                    // Cancelled while preparing. If the enqueue already happened, clean it up.
+                    result.first.takeIf { it != -1L }
+                } else {
+                    if (result.first == -1L) {
+                        entry.status = DownloadEntryStatus.FAILED
+                        entry.errorText =
+                            result.second ?: UiText.StringResource(CoreR.string.unknown_error)
+                    } else {
+                        entry.downloadId = result.first
+                        entry.status = DownloadEntryStatus.RUNNING
+                    }
+                    publishLocked()
+                    null
+                }
+            }
+        if (orphanId != null) {
+            try {
+                downloader.cancelDownload(entry.item, orphanId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to clean up orphaned download")
+            }
+        }
+    }
+
+    private suspend fun awaitTerminal(entry: Entry) {
+        while (true) {
+            val downloadId =
+                mutex.withLock {
+                    when {
+                        entries[entry.itemId] !== entry -> null
+                        entry.status.isTerminal -> null
+                        else -> entry.downloadId
+                    }
+                } ?: return
+
+            val info = downloader.getDownloadInfo(downloadId)
+            // Resolved outside the lock: a null row means DownloadManager has no record of the id,
+            // and only the database can say whether DownloadReceiver already stripped the
+            // ".download" suffix (success) or the job was simply lost.
+            val renamed = if (info == null) isAlreadyDownloaded(entry) else false
+
+            val terminal =
+                mutex.withLock {
+                    if (entries[entry.itemId] !== entry) {
+                        true
+                    } else {
+                        applyInfoLocked(entry, info, renamed)
+                        publishLocked()
+                        entry.status.isTerminal
+                    }
+                }
+            if (terminal) return
+
+            delay(POLL_INTERVAL_MS)
+        }
+    }
+
+    private suspend fun isAlreadyDownloaded(entry: Entry): Boolean =
+        withContext(Dispatchers.IO) {
+            database.getSources(entry.itemId).any {
+                it.id == entry.sourceId && !it.path.endsWith(".download")
+            }
+        }
+
+    /** Caller holds [mutex]. */
+    private fun applyInfoLocked(entry: Entry, info: DownloadInfo?, renamed: Boolean) {
+        when {
+            info == null && renamed -> {
+                entry.status = DownloadEntryStatus.SUCCEEDED
+                entry.progress = 100
+            }
+            info == null -> {
+                entry.status = DownloadEntryStatus.FAILED
+                entry.errorText = UiText.StringResource(CoreR.string.download_failed)
+            }
+            info.status == DownloadManager.STATUS_SUCCESSFUL -> {
+                entry.status = DownloadEntryStatus.SUCCEEDED
+                entry.progress = 100
+            }
+            info.status == DownloadManager.STATUS_FAILED -> {
+                entry.status = DownloadEntryStatus.FAILED
+                entry.errorText = UiText.StringResource(CoreR.string.download_failed)
+            }
+            info.status == DownloadManager.STATUS_PAUSED -> {
+                entry.status = DownloadEntryStatus.PAUSED
+                if (info.progress >= 0) entry.progress = info.progress
+            }
+            else -> {
+                entry.status = DownloadEntryStatus.RUNNING
+                if (info.progress >= 0) entry.progress = info.progress
+            }
+        }
+    }
+
+    /**
+     * Drops finished entries once the queue has been idle for a while, so a completed season does
+     * not pin its items for the rest of the process. The grace period matters: clearing the moment
+     * the last entry goes terminal would let StateFlow conflation swallow the terminal snapshot,
+     * and collectors would never see the batch finish.
+     */
+    private fun scheduleIdlePrune() {
+        pruneJob?.cancel()
+        pruneJob =
+            scope.launch {
+                delay(IDLE_PRUNE_DELAY_MS)
+                mutex.withLock {
+                    if (entries.isNotEmpty() && entries.values.all { it.status.isTerminal }) {
+                        entries.clear()
+                        batchTotals.clear()
+                        publishLocked()
+                    }
+                }
+            }
+    }
+
+    /** Caller holds [mutex]. Drops totals for batches that no longer have any entries. */
+    private fun dropOrphanedBatchTotalsLocked() {
+        val liveBatches = entries.values.mapTo(mutableSetOf()) { it.batchId }
+        batchTotals.keys.retainAll(liveBatches)
+    }
+
+    /** Caller holds [mutex]. Drops batches whose entries have all reached a terminal status. */
+    private fun pruneTerminalBatchesLocked() {
+        val liveBatches =
+            entries.values.filter { !it.status.isTerminal }.mapTo(mutableSetOf()) { it.batchId }
+        entries.values.removeAll { it.batchId !in liveBatches }
+        batchTotals.keys.retainAll(liveBatches)
+    }
+
+    /** Caller holds [mutex]. */
+    private fun publishLocked() {
+        _state.value =
+            DownloadQueueState(
+                entries =
+                    entries.values.map { entry ->
+                        DownloadEntry(
+                            batchId = entry.batchId,
+                            itemId = entry.itemId,
+                            sourceId = entry.sourceId,
+                            name = entry.item.name,
+                            status = entry.status,
+                            progress = entry.progress,
+                            downloadId = entry.downloadId,
+                            errorText = entry.errorText,
+                        )
+                    },
+                batchTotals = batchTotals.toMap(),
+            )
+    }
+
+    private companion object {
+        const val POLL_INTERVAL_MS = 1_000L
+        const val IDLE_PRUNE_DELAY_MS = 30_000L
+    }
+}

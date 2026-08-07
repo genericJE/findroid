@@ -6,13 +6,23 @@ import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidSourceType
+import dev.jdtech.jellyfin.models.UiText
 import dev.jdtech.jellyfin.models.isDownloading
+import dev.jdtech.jellyfin.utils.DownloadEntry
+import dev.jdtech.jellyfin.utils.DownloadEntryStatus
+import dev.jdtech.jellyfin.utils.DownloadQueue
+import dev.jdtech.jellyfin.utils.DownloadQueueState
+import dev.jdtech.jellyfin.utils.DownloadRequest
 import dev.jdtech.jellyfin.utils.Downloader
+import dev.jdtech.jellyfin.utils.SubmitOutcome
+import java.util.UUID
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import javax.inject.Inject
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -23,7 +33,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 @HiltViewModel
-class DownloaderViewModel @Inject constructor(private val downloader: Downloader) : ViewModel() {
+class DownloaderViewModel
+@Inject
+constructor(private val downloader: Downloader, private val downloadQueue: DownloadQueue) :
+    ViewModel() {
     private val _state = MutableStateFlow(DownloaderState())
     val state = _state.asStateFlow()
 
@@ -36,8 +49,21 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
     private val handler = Handler(Looper.getMainLooper())
     private var itemsDownloaderJob: Job? = null
 
+    /** Set while this screen is projecting a batch owned by the sequential queue. */
+    private var batchId: UUID? = null
+    private var focusItemId: UUID? = null
+    private var ownsBatch = false
+    private var queueJob: Job? = null
+
     fun update(item: FindroidItem) {
         viewModelScope.launch {
+            val entry = downloadQueue.state.value.liveEntryFor(setOf(item.id))
+            if (entry != null) {
+                // Project only this item, not the whole batch it belongs to: an episode screen
+                // must show its own episode's progress, not the season's.
+                observeBatch(entry.batchId, focusItemId = item.id)
+                return@launch
+            }
             if (item.isDownloading()) {
                 val source =
                     item.sources.firstOrNull { it.type == FindroidSourceType.LOCAL }
@@ -48,23 +74,60 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
         }
     }
 
-    private fun download(item: FindroidItem, storageIndex: Int = 0) {
+    /**
+     * Season equivalent of [update]. A season has no single item to re-attach to, so the screen
+     * hands over its episode list and the view model re-attaches to whichever batch owns any of
+     * them.
+     */
+    fun updateMany(items: List<FindroidItem>) {
+        if (items.isEmpty()) return
         viewModelScope.launch {
-            _state.emit(DownloaderState(status = DownloadManager.STATUS_PENDING))
-            val (downloadId, uiText) =
-                downloader.downloadItem(
-                    item = item,
-                    sourceId = item.sources.first().id,
-                    storageIndex = storageIndex,
-                )
-            if (downloadId != -1L) {
-                this@DownloaderViewModel.downloadId = downloadId
-                pollDownloadProgress(downloadId)
-            } else {
+            val ids = items.mapTo(mutableSetOf()) { it.id }
+            val entry = downloadQueue.state.value.liveEntryFor(ids)
+            if (entry != null) observeBatch(entry.batchId)
+        }
+    }
+
+    private fun download(item: FindroidItem, storageIndex: Int = 0) {
+        detachQueue()
+        viewModelScope.launch {
+            val request = item.toDownloadRequest(storageIndex)
+            if (request == null) {
                 _state.emit(
-                    DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText)
+                    DownloaderState(
+                        status = DownloadManager.STATUS_FAILED,
+                        errorText = UiText.StringResource(CoreR.string.unknown_error),
+                    )
                 )
+                return@launch
             }
+            _state.emit(DownloaderState(status = DownloadManager.STATUS_PENDING))
+            when (val outcome = downloadQueue.submit(listOf(request))) {
+                SubmitOutcome.Bypassed -> downloadDirectly(request)
+                is SubmitOutcome.Queued ->
+                    observeBatch(
+                        outcome.batchId,
+                        focusItemId = item.id,
+                        owns = outcome.isNewBatch,
+                    )
+            }
+        }
+    }
+
+    /** The pre-existing single item path. Runs whenever sequential downloads are off. */
+    private suspend fun downloadDirectly(request: DownloadRequest) {
+        val (downloadId, uiText) =
+            downloader.downloadItem(
+                item = request.item,
+                sourceId = request.sourceId,
+                storageIndex = request.storageIndex,
+            )
+        if (downloadId != -1L) {
+            this@DownloaderViewModel.downloadId = downloadId
+            this@DownloaderViewModel.downloadItem = request.item
+            pollDownloadProgress(downloadId)
+        } else {
+            _state.emit(DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText))
         }
     }
 
@@ -73,80 +136,158 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
         if (itemsDownloaderJob?.isActive == true) {
             return
         }
+        detachQueue()
 
         // Using Default dispatcher because there is no reason to run this on the UI-thread
-        itemsDownloaderJob = viewModelScope.launch(Dispatchers.Default) {
-            _state.emit(DownloaderState(status = DownloadManager.STATUS_PENDING))
-            items.forEachIndexed { index, item ->
-                _state.emit(
-                    DownloaderState(
-                        status = DownloadManager.STATUS_RUNNING,
-                        progress = index.toFloat() / items.size,
-                    )
-                )
-
-                // If already downloaded skip
-                if (item.sources.any { src -> src.type == FindroidSourceType.LOCAL }) {
-                    // return to the for-loop level to match a continue statement
-                    return@forEachIndexed
-                }
-
-                val (downloadId, uiText) =
-                    downloader.downloadItem(
-                        item = item,
-                        sourceId = item.sources.first().id,
-                        storageIndex = storageIndex,
-                    )
-
-                if (downloadId == -1L) {
-                    _state.emit(
-                        DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText)
-                    )
-                    // Trigger rendering updated badges in UI by sending an event. Which event
-                    // doesn't matter.
+        itemsDownloaderJob =
+            viewModelScope.launch(Dispatchers.Default) {
+                val requests = items.toDownloadRequests(storageIndex)
+                if (requests.isEmpty()) {
+                    _state.emit(DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL))
                     eventsChannel.trySend(DownloaderEvent.Successful)
                     return@launch
                 }
-
-                // Keep track so we can cancel the download
-                this@DownloaderViewModel.downloadItem = item
-                this@DownloaderViewModel.downloadId = downloadId
-                var status = DownloadManager.STATUS_RUNNING
-                while (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_PAUSED) {
-                    // Check download status. UI renders progress on the per item level,
-                    // so there is nothing to emit. We are only waiting for this item to finish
-                    // downloading.
-                    delay(100L)
-                    status = downloader.getProgress(downloadId).first
-                }
-
-                if (status == DownloadManager.STATUS_FAILED) {
-                    // Download failed. Emit the failed state to the ser and terminate the loop.
-                    _state.emit(
-                        DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText)
-                    )
-                    // Trigger rendering updated badges in UI by sending an event. Which event
-                    // doesn't matter.
-                    eventsChannel.trySend(DownloaderEvent.Successful)
-                    return@launch
+                _state.emit(DownloaderState(status = DownloadManager.STATUS_PENDING))
+                when (val outcome = downloadQueue.submit(requests)) {
+                    SubmitOutcome.Bypassed -> downloadManyDirectly(requests)
+                    is SubmitOutcome.Queued ->
+                        observeBatch(outcome.batchId, owns = outcome.isNewBatch)
                 }
             }
+    }
 
+    /** The pre-existing batch loop. Runs whenever sequential downloads are off. */
+    private suspend fun downloadManyDirectly(requests: List<DownloadRequest>) {
+        requests.forEachIndexed { index, request ->
             _state.emit(
-                DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL)
+                DownloaderState(
+                    status = DownloadManager.STATUS_RUNNING,
+                    progress = index.toFloat() / requests.size,
+                )
             )
-            // Trigger rendering updated badges in UI.
-            eventsChannel.trySend(DownloaderEvent.Successful)
+
+            val (downloadId, uiText) =
+                downloader.downloadItem(
+                    item = request.item,
+                    sourceId = request.sourceId,
+                    storageIndex = request.storageIndex,
+                )
+
+            if (downloadId == -1L) {
+                _state.emit(
+                    DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText)
+                )
+                // Trigger rendering updated badges in UI by sending an event. Which event
+                // doesn't matter.
+                eventsChannel.trySend(DownloaderEvent.Successful)
+                return
+            }
+
+            // Keep track so we can cancel the download
+            this@DownloaderViewModel.downloadItem = request.item
+            this@DownloaderViewModel.downloadId = downloadId
+            var status = DownloadManager.STATUS_RUNNING
+            while (
+                status == DownloadManager.STATUS_RUNNING ||
+                    status == DownloadManager.STATUS_PENDING ||
+                    status == DownloadManager.STATUS_PAUSED
+            ) {
+                // Check download status. UI renders progress on the per item level,
+                // so there is nothing to emit. We are only waiting for this item to finish
+                // downloading.
+                delay(100L)
+                status = downloader.getProgress(downloadId).first
+            }
+
+            if (status == DownloadManager.STATUS_FAILED) {
+                // Download failed. Emit the failed state to the user and terminate the loop.
+                _state.emit(
+                    DownloaderState(status = DownloadManager.STATUS_FAILED, errorText = uiText)
+                )
+                // Trigger rendering updated badges in UI by sending an event. Which event
+                // doesn't matter.
+                eventsChannel.trySend(DownloaderEvent.Successful)
+                return
+            }
         }
+
+        _state.emit(DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL))
+        // Trigger rendering updated badges in UI.
+        eventsChannel.trySend(DownloaderEvent.Successful)
+    }
+
+    /**
+     * Projects the queue's entries for [batchId] onto the [DownloaderState] contract that
+     * DownloaderCard and ItemButtonsBar already consume.
+     */
+    private fun observeBatch(
+        batchId: UUID,
+        focusItemId: UUID? = null,
+        owns: Boolean = false,
+    ) {
+        // Guard against restarting the collector on every re-attach: the movie and episode screens
+        // call update() from a LaunchedEffect keyed on the reloaded item, so a restart would
+        // re-fire DownloaderEvent.Successful, which reloads the item, which re-attaches, forever.
+        if (
+            this.batchId == batchId &&
+                this.focusItemId == focusItemId &&
+                queueJob?.isActive == true
+        ) {
+            if (owns) ownsBatch = true
+            return
+        }
+        handler.removeCallbacksAndMessages(null)
+        queueJob?.cancel()
+        this.batchId = batchId
+        this.focusItemId = focusItemId
+        this.ownsBatch = owns
+        queueJob =
+            viewModelScope.launch {
+                var notified = false
+                downloadQueue.state.collect { snapshot ->
+                    val batch = snapshot.entries.filter { it.batchId == batchId }
+                    val projected =
+                        if (focusItemId != null) batch.filter { it.itemId == focusItemId }
+                        else batch
+                    if (projected.isEmpty()) return@collect
+                    val total =
+                        if (focusItemId != null) 1 else snapshot.batchTotals[batchId] ?: batch.size
+                    _state.emit(projected.toDownloaderState(total))
+                    if (!notified && projected.all { it.status.isTerminal }) {
+                        notified = true
+                        eventsChannel.trySend(DownloaderEvent.Successful)
+                    }
+                }
+            }
+    }
+
+    private fun detachQueue() {
+        queueJob?.cancel()
+        queueJob = null
+        batchId = null
+        focusItemId = null
+        ownsBatch = false
     }
 
     private fun cancelDownload(item: FindroidItem) {
+        val cancelledBatch = batchId
+        // Only tear down the whole batch if this screen is the one that submitted it. An episode
+        // screen re-attached to a season's batch must drop its own episode, not the season.
+        val ownedBatch = ownsBatch
+        detachQueue()
         viewModelScope.launch {
             // Stop progress polling
             handler.removeCallbacksAndMessages(null)
 
-            // Cancel the download
+            // Drops the entry whether it is still queued, preparing, running or paused. A no-op
+            // when sequential downloads are off, because nothing was ever submitted.
+            downloadQueue.cancel(setOf(item.id))
+            if (ownedBatch) cancelledBatch?.let { downloadQueue.cancelBatch(it) }
+
+            // Cancel the download (bypass path)
             downloadId?.let { downloader.cancelDownload(item = item, downloadId = it) }
+            downloadId = null
+            downloadItem = null
 
             // Emit empty DownloadState
             _state.emit(DownloaderState())
@@ -154,16 +295,23 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
     }
 
     private fun cancelDownloadMany() {
+        val cancelledBatch = batchId
+        detachQueue()
         viewModelScope.launch(Dispatchers.Default) {
             // Stop the download job
             itemsDownloaderJob?.cancel("User pressed cancel button")
+            handler.removeCallbacksAndMessages(null)
 
-            // Cancel the download
+            cancelledBatch?.let { downloadQueue.cancelBatch(it) }
+
+            // Cancel the download (bypass path)
             downloadId?.let { downloadId ->
                 downloadItem?.let { downloadItem ->
                     downloader.cancelDownload(item = downloadItem, downloadId = downloadId)
                 }
             }
+            downloadId = null
+            downloadItem = null
 
             // Emit empty DownloadState
             _state.emit(DownloaderState())
@@ -174,10 +322,10 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
 
     private fun deleteDownload(item: FindroidItem) {
         viewModelScope.launch {
-            downloader.deleteItem(
-                item = item,
-                source = item.sources.first { it.type == FindroidSourceType.LOCAL },
-            )
+            // firstOrNull, not first: the local source may already be gone.
+            item.sources
+                .firstOrNull { it.type == FindroidSourceType.LOCAL }
+                ?.let { downloader.deleteItem(item = item, source = it) }
             eventsChannel.send(DownloaderEvent.Deleted)
         }
     }
@@ -230,6 +378,89 @@ class DownloaderViewModel @Inject constructor(private val downloader: Downloader
     override fun onCleared() {
         super.onCleared()
         handler.removeCallbacksAndMessages(null)
+        // Only the bypass path lives here; a batch submitted to the queue outlives this view model.
         itemsDownloaderJob?.cancel("onCleared")
+    }
+}
+
+/**
+ * The first entry for any of [ids] whose batch still has work left to do. Terminal batches linger
+ * in the queue until it goes idle, and re-attaching to one would revive a finished download's card
+ * — showing a stale failure on an item that has since downloaded fine, for instance.
+ */
+private fun DownloadQueueState.liveEntryFor(ids: Set<UUID>): DownloadEntry? =
+    entries.firstOrNull { candidate ->
+        candidate.itemId in ids &&
+            entries.any { it.batchId == candidate.batchId && !it.status.isTerminal }
+    }
+
+/**
+ * Never `sources.first()`: that throws for missing or virtual episodes, and the season screen hands
+ * over its episode list unfiltered. Prefer the remote source — on a re-download the local row
+ * shares the same id, and only the remote one is always present.
+ */
+private fun FindroidItem.toDownloadRequest(storageIndex: Int): DownloadRequest? {
+    val sourceId =
+        sources.firstOrNull { it.type == FindroidSourceType.REMOTE }?.id
+            ?: sources.firstOrNull()?.id
+            ?: return null
+    return DownloadRequest(item = this, sourceId = sourceId, storageIndex = storageIndex)
+}
+
+/**
+ * Episode order is not guaranteed by the API — the episodes endpoint is called with no sort — so
+ * sort explicitly, and drop items that are already downloaded or have no source at all.
+ */
+private fun List<FindroidItem>.toDownloadRequests(storageIndex: Int): List<DownloadRequest> =
+    asSequence()
+        .filterNot { item -> item.sources.any { it.type == FindroidSourceType.LOCAL } }
+        .sortedWith(
+            compareBy<FindroidItem>(
+                { (it as? FindroidEpisode)?.parentIndexNumber ?: 0 },
+                { (it as? FindroidEpisode)?.indexNumber ?: 0 },
+            )
+        )
+        .mapNotNull { it.toDownloadRequest(storageIndex) }
+        .toList()
+
+internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState {
+    if (isEmpty()) return DownloaderState()
+    val completed = count { it.status == DownloadEntryStatus.SUCCEEDED }
+    val active = firstOrNull { !it.status.isTerminal }
+    val denominator = total.coerceAtLeast(1)
+    val activeFraction = (active?.progress?.coerceAtLeast(0) ?: 0).div(100f)
+    // Weighted by the active item's own progress, so "30%" means 30% of the batch rather than
+    // "3 of 10 episodes have been started".
+    val progress = ((completed + activeFraction) / denominator).coerceIn(0f, 1f)
+
+    if (active != null) {
+        return when (active.status) {
+            DownloadEntryStatus.RUNNING ->
+                DownloaderState(status = DownloadManager.STATUS_RUNNING, progress = progress)
+            DownloadEntryStatus.PAUSED ->
+                DownloaderState(status = DownloadManager.STATUS_PAUSED, progress = progress)
+            // QUEUED or PREPARING: accepted, but no bytes are moving yet. Once part of the batch
+            // is done, stay on the determinate bar rather than flicking back to indeterminate in
+            // every gap between items.
+            else ->
+                if (completed > 0) {
+                    DownloaderState(status = DownloadManager.STATUS_RUNNING, progress = progress)
+                } else {
+                    DownloaderState(status = DownloadManager.STATUS_PENDING, progress = progress)
+                }
+        }
+    }
+
+    // The whole batch is terminal. Surface a failure only now, so one bad episode does not put the
+    // card into the retry state while the rest of the season is still downloading.
+    val failure = firstOrNull { it.status == DownloadEntryStatus.FAILED }
+    return if (failure != null) {
+        DownloaderState(
+            status = DownloadManager.STATUS_FAILED,
+            progress = progress,
+            errorText = failure.errorText,
+        )
+    } else {
+        DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL, progress = 1f)
     }
 }
