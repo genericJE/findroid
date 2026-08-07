@@ -243,7 +243,8 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
         this.ownsBatch = owns
         queueJob =
             viewModelScope.launch {
-                var notified = false
+                var lastCompleted = 0
+                var notifiedTerminal = false
                 downloadQueue.state.collect { snapshot ->
                     val batch = snapshot.entries.filter { it.batchId == batchId }
                     val projected =
@@ -253,8 +254,16 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
                     val total =
                         if (focusItemId != null) 1 else snapshot.batchTotals[batchId] ?: batch.size
                     _state.emit(projected.toDownloaderState(total))
-                    if (!notified && projected.all { it.status.isTerminal }) {
-                        notified = true
+
+                    // Fire as each item lands, not only once the whole batch is done, so a season
+                    // grows its download badges episode by episode instead of all at the end.
+                    // Re-entrancy is safe: the reload this triggers re-enters observeBatch, which
+                    // returns early on the guard above without restarting this collector.
+                    val completed = projected.count { it.status == DownloadEntryStatus.SUCCEEDED }
+                    val allTerminal = projected.all { it.status.isTerminal }
+                    if (completed > lastCompleted || (allTerminal && !notifiedTerminal)) {
+                        lastCompleted = completed
+                        notifiedTerminal = allTerminal
                         eventsChannel.trySend(DownloaderEvent.Successful)
                     }
                 }

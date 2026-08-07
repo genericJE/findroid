@@ -43,7 +43,6 @@ class DownloadQueueImpl(
         var progress: Int = -1,
         var downloadId: Long? = null,
         var errorText: UiText? = null,
-        var job: Job? = null,
     ) {
         val itemId: UUID
             get() = item.id
@@ -152,7 +151,9 @@ class DownloadQueueImpl(
                 }
                 removed.filterNot { it.status == DownloadEntryStatus.SUCCEEDED }
             }
-        removeVictims(victims)
+        // On the queue's own scope, not the caller's: the view model that asked for the cancel is
+        // usually about to be cleared, and the cleanup must not die with it.
+        scope.launch { removeVictims(victims) }
     }
 
     override suspend fun cancelBatch(batchId: UUID) {
@@ -167,19 +168,32 @@ class DownloadQueueImpl(
                 // means stop, not delete what has already finished.
                 removed.filterNot { it.status == DownloadEntryStatus.SUCCEEDED }
             }
-        removeVictims(victims)
+        // On the queue's own scope, not the caller's: the view model that asked for the cancel is
+        // usually about to be cleared, and the cleanup must not die with it.
+        scope.launch { removeVictims(victims) }
     }
 
+    /**
+     * Deliberately does NOT cancel a victim's prepare job. [Downloader.downloadItem] enqueues with
+     * DownloadManager well before it writes the sources row carrying the download id, with
+     * suspending network calls in between — cancelling in that window would strand a full size
+     * file on disk that no database row, and therefore no part of the app, can ever reach.
+     * [prepare] already notices its entry has been removed and cleans the enqueue up itself, so
+     * an in flight entry is simply left to finish and tidy up after itself.
+     */
     private suspend fun removeVictims(victims: List<Entry>) {
-        victims.forEach { it.job?.cancel(CancellationException("Cancelled by user")) }
         for (victim in victims) {
-            // A still queued entry was never handed to downloadItem, so there is nothing of ours
-            // to cancel. Skipping it also keeps the fallback lookup below from finding a sources
-            // row left by some unrelated, already finished download and deleting it.
-            if (victim.status == DownloadEntryStatus.QUEUED) continue
-            // Prefer the id the queue knows. Fall back to the sources row that downloadItem writes
-            // after enqueueing, which covers a cancel that landed mid prepare — without it that
-            // download would run to completion orphaned.
+            // QUEUED was never handed to downloadItem, so there is nothing of ours to cancel;
+            // skipping it also keeps the fallback lookup from finding a sources row left by some
+            // unrelated, already finished download and deleting it. PREPARING is still inside
+            // downloadItem and is cleaned up by prepare()'s own orphan branch.
+            if (
+                victim.status == DownloadEntryStatus.QUEUED ||
+                    victim.status == DownloadEntryStatus.PREPARING
+            ) {
+                continue
+            }
+            // Prefer the id the queue knows, falling back to the sources row downloadItem wrote.
             val downloadId =
                 victim.downloadId
                     ?: withContext(Dispatchers.IO) {
@@ -210,11 +224,9 @@ class DownloadQueueImpl(
                         return
                     }
             try {
-                val job = scope.launch { prepare(entry) }
-                mutex.withLock { entry.job = job }
-                // join() does not rethrow the joined job's cancellation, so a user cancel simply
-                // lets the dispatcher move on to the next entry.
-                job.join()
+                // Run prepare in its own child so a failure inside it cannot take the dispatcher
+                // down with it; join() does not rethrow the child's failure.
+                scope.launch { prepare(entry) }.join()
                 awaitTerminal(entry)
             } catch (e: CancellationException) {
                 throw e

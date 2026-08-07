@@ -201,14 +201,10 @@ private fun SeasonScreenLayout(
                             )
                         },
                         onDownloadCancelClick = {
-                            onDownloaderAction(
-                                DownloaderAction.CancelDownloadMany
-                            )
+                            onDownloaderAction(DownloaderAction.CancelDownloadMany)
                         },
                         onDownloadDeleteClick = {
-                            onDownloaderAction(
-                                DownloaderAction.DeleteDownloadMany(state.episodes)
-                            )
+                            onDownloaderAction(DownloaderAction.DeleteDownloadMany(state.episodes))
                         },
                         modifier =
                             Modifier.padding(start = paddingStart, end = paddingEnd).fillMaxWidth(),
