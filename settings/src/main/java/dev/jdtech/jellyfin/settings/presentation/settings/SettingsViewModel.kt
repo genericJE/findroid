@@ -598,6 +598,16 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                     backendPreference =
                                                         appPreferences.downloadWhenRoaming,
                                                 ),
+                                                PreferenceSelect(
+                                                    nameStringResource = R.string.download_quality,
+                                                    descriptionStringRes =
+                                                        R.string.download_quality_summary,
+                                                    supportedDeviceTypes = listOf(DeviceType.PHONE),
+                                                    backendPreference =
+                                                        appPreferences.downloadQuality,
+                                                    options = R.array.download_qualities,
+                                                    optionValues = R.array.download_qualities_values,
+                                                ),
                                                 PreferenceSwitch(
                                                     nameStringResource =
                                                         R.string.download_sequential,

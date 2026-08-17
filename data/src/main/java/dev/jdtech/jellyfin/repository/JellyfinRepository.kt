@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.repository
 
 import androidx.paging.PagingData
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidCollection
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
@@ -89,6 +90,19 @@ interface JellyfinRepository {
     suspend fun getMediaSources(itemId: UUID, includePath: Boolean = false): List<FindroidSource>
 
     suspend fun getStreamUrl(itemId: UUID, mediaSourceId: String): String
+
+    /**
+     * URL of a server side transcode of [itemId] at [quality], as a single progressive MPEG-TS
+     * response. Returns an empty string on failure, matching [getStreamUrl].
+     *
+     * The response is chunked with no Content-Length and does not accept Range requests, so a
+     * download of it reports no percentage and cannot be resumed.
+     */
+    suspend fun getTranscodedStreamUrl(
+        itemId: UUID,
+        mediaSourceId: String,
+        quality: DownloadQuality,
+    ): String
 
     suspend fun getSegments(itemId: UUID): List<FindroidSegment>
 

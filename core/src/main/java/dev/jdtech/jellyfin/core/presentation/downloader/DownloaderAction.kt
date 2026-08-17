@@ -1,12 +1,22 @@
 package dev.jdtech.jellyfin.core.presentation.downloader
 
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidItem
 
 sealed interface DownloaderAction {
-    data class Download(val item: FindroidItem, val storageIndex: Int = 0) : DownloaderAction
+    data class Download(
+        val item: FindroidItem,
+        val storageIndex: Int = 0,
+        /** null means "use the configured default download quality". */
+        val quality: DownloadQuality? = null,
+    ) : DownloaderAction
 
-    data class DownloadMany(val items: List<FindroidItem>, val storageIndex: Int = 0) :
-        DownloaderAction
+    data class DownloadMany(
+        val items: List<FindroidItem>,
+        val storageIndex: Int = 0,
+        /** null means "use the configured default download quality". */
+        val quality: DownloadQuality? = null,
+    ) : DownloaderAction
 
     data class DeleteDownload(val item: FindroidItem) : DownloaderAction
 

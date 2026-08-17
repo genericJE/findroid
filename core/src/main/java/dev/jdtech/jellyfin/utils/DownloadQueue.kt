@@ -1,11 +1,22 @@
 package dev.jdtech.jellyfin.utils
 
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.UiText
 import java.util.UUID
 import kotlinx.coroutines.flow.StateFlow
 
-data class DownloadRequest(val item: FindroidItem, val sourceId: String, val storageIndex: Int = 0)
+/**
+ * [quality] is resolved once, when the download is requested. It deliberately is not read from
+ * preferences later: the queue may not reach this item for a long time, and a setting changed in
+ * the meantime must not silently alter a batch the user already asked for.
+ */
+data class DownloadRequest(
+    val item: FindroidItem,
+    val sourceId: String,
+    val storageIndex: Int = 0,
+    val quality: DownloadQuality = DownloadQuality.ORIGINAL,
+)
 
 enum class DownloadEntryStatus {
     /** Accepted, not yet handed to [Downloader.downloadItem]. */

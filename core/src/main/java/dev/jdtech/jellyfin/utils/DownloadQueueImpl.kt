@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.utils
 import android.app.DownloadManager
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.UiText
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
@@ -39,6 +40,7 @@ class DownloadQueueImpl(
         val item: FindroidItem,
         val sourceId: String,
         val storageIndex: Int,
+        val quality: DownloadQuality,
         var status: DownloadEntryStatus = DownloadEntryStatus.QUEUED,
         var progress: Int = -1,
         var downloadId: Long? = null,
@@ -110,6 +112,7 @@ class DownloadQueueImpl(
                             item = request.item,
                             sourceId = request.sourceId,
                             storageIndex = request.storageIndex,
+                            quality = request.quality,
                         )
                     accepted++
                 }
@@ -276,7 +279,7 @@ class DownloadQueueImpl(
 
         val result =
             try {
-                downloader.downloadItem(entry.item, entry.sourceId, entry.storageIndex)
+                downloader.downloadItem(entry.item, entry.sourceId, entry.storageIndex, entry.quality)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

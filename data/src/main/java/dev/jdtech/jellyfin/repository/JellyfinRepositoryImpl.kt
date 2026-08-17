@@ -6,6 +6,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidCollection
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
@@ -54,6 +55,9 @@ import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.api.SubtitleProfile
 import org.jellyfin.sdk.model.api.UserConfiguration
 import timber.log.Timber
+
+/** Stereo AAC is plenty for a downloaded copy and keeps the file small. */
+private const val TRANSCODE_AUDIO_BIT_RATE = 128_000
 
 class JellyfinRepositoryImpl(
     private val context: Context,
@@ -345,6 +349,35 @@ class JellyfinRepositoryImpl(
                     itemId,
                     static = true,
                     mediaSourceId = mediaSourceId,
+                )
+            } catch (e: Exception) {
+                Timber.e(e)
+                ""
+            }
+        }
+
+    override suspend fun getTranscodedStreamUrl(
+        itemId: UUID,
+        mediaSourceId: String,
+        quality: DownloadQuality,
+    ): String =
+        withContext(Dispatchers.IO) {
+            try {
+                jellyfinApi.videosApi.getVideoStreamByContainerUrl(
+                    itemId,
+                    container = "ts",
+                    static = false,
+                    mediaSourceId = mediaSourceId,
+                    videoCodec = "h264",
+                    audioCodec = "aac",
+                    videoBitRate = quality.videoBitRate,
+                    audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
+                    // Both bounds, deliberately: the server ignores maxHeight on its own and
+                    // hands back the original resolution, which looks like a working download
+                    // of the wrong file.
+                    maxWidth = quality.maxWidth,
+                    maxHeight = quality.maxHeight,
+                    subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
                 )
             } catch (e: Exception) {
                 Timber.e(e)

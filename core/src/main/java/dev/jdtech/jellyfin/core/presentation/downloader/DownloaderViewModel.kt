@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.UiText
 import dev.jdtech.jellyfin.models.isDownloading
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.utils.DownloadEntry
 import dev.jdtech.jellyfin.utils.DownloadEntryStatus
 import dev.jdtech.jellyfin.utils.DownloadQueue
@@ -39,8 +41,11 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class DownloaderViewModel
 @Inject
-constructor(private val downloader: Downloader, private val downloadQueue: DownloadQueue) :
-    ViewModel() {
+constructor(
+    private val downloader: Downloader,
+    private val downloadQueue: DownloadQueue,
+    private val appPreferences: AppPreferences,
+) : ViewModel() {
     private val _state = MutableStateFlow(DownloaderState())
     val state = _state.asStateFlow()
 
@@ -67,6 +72,13 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
     private var focusItemId: UUID? = null
     private var ownsBatch = false
     private var queueJob: Job? = null
+
+    /**
+     * Resolved once per request, never later: the queue may reach the item long after the user
+     * asked for it, and a preference changed in between must not alter what was already queued.
+     */
+    private fun resolveQuality(requested: DownloadQuality?): DownloadQuality =
+        requested ?: DownloadQuality.fromName(appPreferences.getValue(appPreferences.downloadQuality))
 
     fun update(item: FindroidItem) {
         viewModelScope.launch {
@@ -101,10 +113,14 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
         }
     }
 
-    private fun download(item: FindroidItem, storageIndex: Int = 0) {
+    private fun download(
+        item: FindroidItem,
+        storageIndex: Int = 0,
+        quality: DownloadQuality?,
+    ) {
         detachQueue()
         viewModelScope.launch {
-            val request = item.toDownloadRequest(storageIndex)
+            val request = item.toDownloadRequest(storageIndex, resolveQuality(quality))
             if (request == null) {
                 _state.emit(
                     DownloaderState(
@@ -144,7 +160,11 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
         }
     }
 
-    private fun downloadMany(items: List<FindroidItem>, storageIndex: Int) {
+    private fun downloadMany(
+        items: List<FindroidItem>,
+        storageIndex: Int,
+        quality: DownloadQuality?,
+    ) {
         // Safeguard against launching two download jobs at once
         if (itemsDownloaderJob?.isActive == true) {
             return
@@ -154,7 +174,7 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
         // Using Default dispatcher because there is no reason to run this on the UI-thread
         itemsDownloaderJob =
             viewModelScope.launch(Dispatchers.Default) {
-                val requests = items.toDownloadRequests(storageIndex)
+                val requests = items.toDownloadRequests(storageIndex, resolveQuality(quality))
                 if (requests.isEmpty()) {
                     _state.emit(DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL))
                     eventsChannel.trySend(DownloaderEvent.Successful)
@@ -388,8 +408,10 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
 
     fun onAction(action: DownloaderAction) {
         when (action) {
-            is DownloaderAction.Download -> download(action.item, action.storageIndex)
-            is DownloaderAction.DownloadMany -> downloadMany(action.items, action.storageIndex)
+            is DownloaderAction.Download ->
+                download(action.item, action.storageIndex, action.quality)
+            is DownloaderAction.DownloadMany ->
+                downloadMany(action.items, action.storageIndex, action.quality)
             is DownloaderAction.DeleteDownload -> deleteDownload(action.item)
             is DownloaderAction.DeleteDownloadMany -> deleteDownloadedMany(action.items)
             is DownloaderAction.CancelDownload -> cancelDownload(action.item)
@@ -421,19 +443,30 @@ private fun DownloadQueueState.liveEntryFor(ids: Set<UUID>): DownloadEntry? =
  * over its episode list unfiltered. Prefer the remote source — on a re-download the local row
  * shares the same id, and only the remote one is always present.
  */
-private fun FindroidItem.toDownloadRequest(storageIndex: Int): DownloadRequest? {
+private fun FindroidItem.toDownloadRequest(
+    storageIndex: Int,
+    quality: DownloadQuality,
+): DownloadRequest? {
     val sourceId =
         sources.firstOrNull { it.type == FindroidSourceType.REMOTE }?.id
             ?: sources.firstOrNull()?.id
             ?: return null
-    return DownloadRequest(item = this, sourceId = sourceId, storageIndex = storageIndex)
+    return DownloadRequest(
+        item = this,
+        sourceId = sourceId,
+        storageIndex = storageIndex,
+        quality = quality,
+    )
 }
 
 /**
  * Episode order is not guaranteed by the API — the episodes endpoint is called with no sort — so
  * sort explicitly, and drop items that are already downloaded or have no source at all.
  */
-private fun List<FindroidItem>.toDownloadRequests(storageIndex: Int): List<DownloadRequest> =
+private fun List<FindroidItem>.toDownloadRequests(
+    storageIndex: Int,
+    quality: DownloadQuality,
+): List<DownloadRequest> =
     asSequence()
         .filterNot { item -> item.sources.any { it.type == FindroidSourceType.LOCAL } }
         .sortedWith(
@@ -442,7 +475,7 @@ private fun List<FindroidItem>.toDownloadRequests(storageIndex: Int): List<Downl
                 { (it as? FindroidEpisode)?.indexNumber ?: 0 },
             )
         )
-        .mapNotNull { it.toDownloadRequest(storageIndex) }
+        .mapNotNull { it.toDownloadRequest(storageIndex, quality) }
         .toList()
 
 internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState {

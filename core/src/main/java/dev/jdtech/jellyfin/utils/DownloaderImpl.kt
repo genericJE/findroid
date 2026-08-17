@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
@@ -55,6 +56,7 @@ class DownloaderImpl(
         item: FindroidItem,
         sourceId: String,
         storageIndex: Int,
+        quality: DownloadQuality,
     ): Pair<Long, UiText?> = coroutineScope {
         try {
             val source =
@@ -90,8 +92,24 @@ class DownloaderImpl(
                     ),
                 )
             }
+            // A transcode is fetched from a different endpoint; everything downstream — the
+            // destination path, the database rows, the subtitle and trickplay handling — is
+            // identical, so only the URI differs.
+            val downloadUri =
+                if (quality.isOriginal) {
+                    source.path
+                } else {
+                    jellyfinRepository
+                        .getTranscodedStreamUrl(item.id, sourceId, quality)
+                        .ifEmpty {
+                            return@coroutineScope Pair(
+                                -1,
+                                UiText.StringResource(CoreR.string.transcode_unavailable),
+                            )
+                        }
+                }
             val request =
-                DownloadManager.Request(source.path.toUri())
+                DownloadManager.Request(downloadUri.toUri())
                     .setTitle(item.name)
                     .setAllowedOverMetered(
                         appPreferences.getValue(appPreferences.downloadOverMobileData)

@@ -1,5 +1,6 @@
 package dev.jdtech.jellyfin.utils
 
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidSource
 import dev.jdtech.jellyfin.models.UiText
@@ -9,6 +10,7 @@ interface Downloader {
         item: FindroidItem,
         sourceId: String,
         storageIndex: Int = 0,
+        quality: DownloadQuality = DownloadQuality.ORIGINAL,
     ): Pair<Long, UiText?>
 
     suspend fun cancelDownload(item: FindroidItem, downloadId: Long)
