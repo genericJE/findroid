@@ -214,6 +214,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             } else {
                 mediaSources[mediaSourceIndex]
             }
+        val videoStream = mediaSource.mediaStreams.firstOrNull { it.type == MediaStreamType.VIDEO }
         // Only subtitles the server will hand out as a separate file have a delivery URL.
         val sidecarSubtitles =
             mediaSource.mediaStreams.filter { mediaStream ->
@@ -252,6 +253,8 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             chapters = chapters.toPlayerChapters(),
             trickplayInfo = trickplayInfo,
             isLocalSource = mediaSource.type == FindroidSourceType.LOCAL,
+            sourceWidth = videoStream?.width,
+            sourceHeight = videoStream?.height,
         )
     }
 

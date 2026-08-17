@@ -599,14 +599,14 @@ class SettingsViewModel @Inject constructor(private val appPreferences: AppPrefe
                                                         appPreferences.downloadWhenRoaming,
                                                 ),
                                                 PreferenceSelect(
-                                                    nameStringResource = R.string.download_quality,
+                                                    nameStringResource = R.string.download_resolution,
                                                     descriptionStringRes =
-                                                        R.string.download_quality_summary,
+                                                        R.string.download_resolution_summary,
                                                     supportedDeviceTypes = listOf(DeviceType.PHONE),
                                                     backendPreference =
                                                         appPreferences.downloadQuality,
-                                                    options = R.array.download_qualities,
-                                                    optionValues = R.array.download_qualities_values,
+                                                    options = R.array.download_resolutions,
+                                                    optionValues = R.array.download_resolutions_values,
                                                 ),
                                                 PreferenceSwitch(
                                                     nameStringResource =

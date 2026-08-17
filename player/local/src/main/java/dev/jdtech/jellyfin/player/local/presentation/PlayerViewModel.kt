@@ -248,7 +248,14 @@ constructor(
         val streamUrl =
             if (transcode) {
                 repository
-                    .getTranscodedHlsUrl(itemId, mediaSourceId, currentQuality, playSessionId)
+                    .getTranscodedHlsUrl(
+                        itemId,
+                        mediaSourceId,
+                        currentQuality,
+                        playSessionId,
+                        sourceWidth,
+                        sourceHeight,
+                    )
                     .ifBlank { mediaSourceUri }
             } else {
                 mediaSourceUri

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string-array name="download_qualities">
-        <item>@string/download_quality_original</item>
+    <string-array name="download_resolutions">
+        <item>@string/download_resolution_original</item>
         <item>1080p</item>
         <item>720p</item>
         <item>480p</item>
         <item>360p</item>
     </string-array>
-    <string-array name="download_qualities_values" translatable="false">
+    <string-array name="download_resolutions_values" translatable="false">
         <item>ORIGINAL</item>
         <item>P1080</item>
         <item>P720</item>

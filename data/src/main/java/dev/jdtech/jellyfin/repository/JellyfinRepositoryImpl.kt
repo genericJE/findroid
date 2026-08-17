@@ -364,6 +364,8 @@ class JellyfinRepositoryImpl(
         itemId: UUID,
         mediaSourceId: String,
         quality: DownloadQuality,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String =
         withContext(Dispatchers.IO) {
             try {
@@ -376,10 +378,9 @@ class JellyfinRepositoryImpl(
                     audioCodec = "aac",
                     videoBitRate = quality.videoBitRate,
                     audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
-                    // Both bounds, deliberately: the server ignores maxHeight on its own and
-                    // hands back the original resolution, which looks like a working download
-                    // of the wrong file.
-                    maxWidth = quality.maxWidth,
+                    // The width has to match the source's shape or the resolution comes out
+                    // wrong -- see DownloadQuality.widthFor.
+                    maxWidth = quality.widthFor(sourceWidth, sourceHeight),
                     maxHeight = quality.maxHeight,
                     subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
                 )
@@ -394,6 +395,8 @@ class JellyfinRepositoryImpl(
         mediaSourceId: String,
         quality: DownloadQuality,
         playSessionId: String,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String =
         withContext(Dispatchers.IO) {
             try {
@@ -408,10 +411,9 @@ class JellyfinRepositoryImpl(
                         audioCodec = "aac",
                         videoBitRate = quality.videoBitRate,
                         audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
-                        // Both bounds, deliberately: the server ignores maxHeight on its own and
-                        // hands back the original resolution, which looks like a working quality
-                        // switch that changed nothing.
-                        maxWidth = quality.maxWidth,
+                        // The width has to match the source's shape or the resolution comes out
+                        // wrong -- see DownloadQuality.widthFor.
+                        maxWidth = quality.widthFor(sourceWidth, sourceHeight),
                         maxHeight = quality.maxHeight,
                         subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
                         context = EncodingContext.STREAMING,

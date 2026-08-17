@@ -102,6 +102,8 @@ interface JellyfinRepository {
         itemId: UUID,
         mediaSourceId: String,
         quality: DownloadQuality,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String
 
     /**
@@ -123,6 +125,8 @@ interface JellyfinRepository {
         mediaSourceId: String,
         quality: DownloadQuality,
         playSessionId: String,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String
 
     /**

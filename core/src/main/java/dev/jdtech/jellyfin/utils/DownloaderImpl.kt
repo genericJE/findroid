@@ -33,6 +33,7 @@ import dev.jdtech.jellyfin.models.toFindroidUserDataDto
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.work.ImagesDownloaderWorker
+import org.jellyfin.sdk.model.api.MediaStreamType
 import java.io.File
 import java.util.UUID
 import kotlin.Exception
@@ -99,8 +100,16 @@ class DownloaderImpl(
                 if (quality.isOriginal) {
                     source.path
                 } else {
+                    val videoStream =
+                        source.mediaStreams.firstOrNull { it.type == MediaStreamType.VIDEO }
                     jellyfinRepository
-                        .getTranscodedStreamUrl(item.id, sourceId, quality)
+                        .getTranscodedStreamUrl(
+                            item.id,
+                            sourceId,
+                            quality,
+                            videoStream?.width,
+                            videoStream?.height,
+                        )
                         .ifEmpty {
                             return@coroutineScope Pair(
                                 -1,

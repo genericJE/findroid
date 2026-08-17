@@ -25,4 +25,7 @@ data class PlayerItem(
     val trickplayInfo: TrickplayInfo? = null,
     /** True when [mediaSourceUri] points at a downloaded file rather than at the server. */
     val isLocalSource: Boolean = false,
+    /** Source video dimensions, needed to ask for a transcode of the right shape. */
+    val sourceWidth: Int? = null,
+    val sourceHeight: Int? = null,
 ) : Parcelable

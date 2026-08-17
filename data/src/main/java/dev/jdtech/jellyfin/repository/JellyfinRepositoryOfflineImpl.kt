@@ -218,6 +218,8 @@ class JellyfinRepositoryOfflineImpl(
         itemId: UUID,
         mediaSourceId: String,
         quality: DownloadQuality,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String = ""
 
     override suspend fun getTranscodedHlsUrl(
@@ -225,6 +227,8 @@ class JellyfinRepositoryOfflineImpl(
         mediaSourceId: String,
         quality: DownloadQuality,
         playSessionId: String,
+        sourceWidth: Int?,
+        sourceHeight: Int?,
     ): String = ""
 
     // Deliberately not TODO(): NotImplementedError is an Error, not an Exception, so a caller's
