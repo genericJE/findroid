@@ -1,19 +1,33 @@
 package dev.jdtech.jellyfin.models
 
 /**
- * Resolution a stream is fetched at. [ORIGINAL] fetches the source untouched; every other value
- * asks the server to transcode, trading picture quality for a much smaller file.
+ * Quality a stream is fetched at. [ORIGINAL] fetches the source untouched; every other value asks
+ * the server to transcode, trading picture quality for a much smaller file.
  *
- * Named the usual way, by height: [P480] means 480 lines whatever the aspect ratio.
+ * The tiers are Jellyfin's own ladder, taken from the web client's quality menu, and are named the
+ * way it names them: by bitrate, with [maxHeight] as a ceiling rather than a target. Several tiers
+ * share a ceiling on purpose — 4, 3 and 1.5 Mbps all cap at 720 — because the bitrate is what the
+ * viewer is really choosing and the server picks whatever resolution that bitrate can carry.
+ *
+ * Naming them by bitrate also makes the label honest: the requested bitrate is always what gets
+ * sent, whereas a resolution label is only ever an upper bound the server may fall short of.
  */
-enum class DownloadQuality(val maxHeight: Int) {
-    ORIGINAL(0),
-    P4320(4320),
-    P2160(2160),
-    P1080(1080),
-    P720(720),
-    P480(480),
-    P360(360);
+enum class DownloadQuality(val label: String, val maxHeight: Int, val videoBitRate: Int) {
+    ORIGINAL("", 0, 0),
+    MBPS_120("120 Mbps", 2160, 120_000_000),
+    MBPS_80("80 Mbps", 2160, 80_000_000),
+    MBPS_60("60 Mbps", 2160, 60_000_000),
+    MBPS_40("40 Mbps", 2160, 40_000_000),
+    MBPS_20("20 Mbps", 2160, 20_000_000),
+    MBPS_15("15 Mbps", 1440, 15_000_000),
+    MBPS_10("10 Mbps", 1440, 10_000_000),
+    MBPS_8("8 Mbps", 1080, 8_000_000),
+    MBPS_6("6 Mbps", 1080, 6_000_000),
+    MBPS_4("4 Mbps", 720, 4_000_000),
+    MBPS_3("3 Mbps", 720, 3_000_000),
+    MBPS_1_5("1.5 Mbps", 720, 1_500_000),
+    KBPS_720("720 kbps", 480, 720_000),
+    KBPS_420("420 kbps", 360, 420_000);
 
     val isOriginal: Boolean
         get() = this == ORIGINAL
@@ -21,11 +35,9 @@ enum class DownloadQuality(val maxHeight: Int) {
     /**
      * Width to request alongside [maxHeight], derived from the source's own shape.
      *
-     * This has to match the target's aspect ratio or the resolution comes out wrong, which is not
-     * obvious. Measured against Jellyfin 10.11.11 with a 1920x960 source asked for 480 lines:
-     * height alone gives 416x208, height with a deliberately wide width gives 1280x640 (the server
-     * falls back to picking a size off its own bitrate ladder), and a 16:9 width gives 854x426.
-     * Only a width matching the source shape — 960 here — yields exactly 960x480.
+     * Without it the ceiling is not honoured: measured against Jellyfin 10.11.11, 420 kbps capped
+     * at 360 came back 960x480 — over the cap — when no width was sent, and exactly 720x360 once a
+     * width matching the source shape went with it.
      *
      * Falls back to 16:9 when the source dimensions are unknown.
      */
@@ -40,24 +52,9 @@ enum class DownloadQuality(val maxHeight: Int) {
         return (Math.round(maxHeight * ratio / 2.0) * 2).toInt()
     }
 
-    /**
-     * Bitrate to request for a frame of [width] x [maxHeight].
-     *
-     * The server drops below the requested resolution when it judges the bitrate too low to carry
-     * it, so this has to be generous enough that the chosen height actually survives — otherwise
-     * picking 720p on wide content quietly returns 640 lines. Measured minimums against Jellyfin
-     * 10.11.11: 720x360 held at 0.9 Mbps, 960x480 at 1.7, 1280x720 at 3.0, 1440x720 at 6.5 and
-     * 2160x1080 at 16. The worst of those is just under 7 bits per pixel, so that is the rate used
-     * throughout; narrower frames get more than they strictly need, which costs bytes but keeps
-     * every entry in the menu honest about its height.
-     */
-    fun bitrateFor(width: Int): Int = width * maxHeight * BITS_PER_PIXEL
-
     companion object {
         /** Falls back to [ORIGINAL] for an unknown or stale stored value. */
         fun fromName(name: String?): DownloadQuality =
             entries.firstOrNull { it.name == name } ?: ORIGINAL
     }
 }
-
-private const val BITS_PER_PIXEL = 7

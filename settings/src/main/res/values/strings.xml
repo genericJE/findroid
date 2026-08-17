@@ -30,8 +30,8 @@
     <string name="mpv_player">mpv player</string>
     <string name="download_mobile_data">Download using mobile data</string>
     <string name="download_roaming">Download when roaming</string>
-    <string name="download_resolution">Preferred resolution</string>
-    <string name="download_resolution_summary">Download at a lower resolution to save space. The server transcodes, so these downloads report no progress and start over if interrupted.</string>
+    <string name="download_resolution">Preferred quality</string>
+    <string name="download_resolution_summary">Download at a lower bitrate to save space. The server transcodes, so these downloads report no progress and start over if interrupted.</string>
     <string name="download_resolution_original">Original</string>
     <string name="download_sequential">Sequential</string>
     <string name="download_sequential_summary">Download one item at a time so all bandwidth goes to a single download. Seasons are queued in episode order.</string>

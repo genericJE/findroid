@@ -377,7 +377,7 @@ class JellyfinRepositoryImpl(
                     mediaSourceId = mediaSourceId,
                     videoCodec = "h264",
                     audioCodec = "aac",
-                    videoBitRate = quality.bitrateFor(maxWidth),
+                    videoBitRate = quality.videoBitRate,
                     audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
                     // The width has to match the source's shape or the resolution comes out
                     // wrong -- see DownloadQuality.widthFor.
@@ -411,7 +411,7 @@ class JellyfinRepositoryImpl(
                         playSessionId = playSessionId,
                         videoCodec = "h264",
                         audioCodec = "aac",
-                        videoBitRate = quality.bitrateFor(hlsMaxWidth),
+                        videoBitRate = quality.videoBitRate,
                         audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
                         // The width has to match the source's shape or the resolution comes out
                         // wrong -- see DownloadQuality.widthFor.

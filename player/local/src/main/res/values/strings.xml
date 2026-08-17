@@ -5,10 +5,6 @@
     <string name="select_a_version">"Select a version"</string>
     <string name="select_quality">Select quality</string>
     <string name="quality_original">Original</string>
-    <string name="quality_height">%1$dp</string>
-    <string name="quality_4k">4K</string>
-    <string name="quality_8k">8K</string>
-    <string name="quality_with_bitrate">%1$s - %2$s Mbps</string>
     <string name="player_controls_quality">Select quality</string>
     <string name="external">External</string>
     <string name="none">None</string>

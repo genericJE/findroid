@@ -1,27 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-        Nominal 16:9 rates, mirroring DownloadQuality.bitrateFor at a 16:9 width. The rate actually
-        requested is computed from each source's own shape, so wider content asks for more; this is
-        a default applied to content the settings screen has not seen. Keep in step with
-        BITS_PER_PIXEL in DownloadQuality.
+        Jellyfin's own quality ladder, taken from the web client's menu. Names are bitrates, not
+        resolutions, and several share a height ceiling on purpose. Keep in step with
+        DownloadQuality.
     -->
-    <string-array name="download_resolutions">
+    <string-array name="download_resolutions" translatable="false">
         <item>@string/download_resolution_original</item>
-        <item>8K - 232 Mbps</item>
-        <item>4K - 58 Mbps</item>
-        <item>1080p - 15 Mbps</item>
-        <item>720p - 6.5 Mbps</item>
-        <item>480p - 2.9 Mbps</item>
-        <item>360p - 1.6 Mbps</item>
+        <item>120 Mbps</item>
+        <item>80 Mbps</item>
+        <item>60 Mbps</item>
+        <item>40 Mbps</item>
+        <item>20 Mbps</item>
+        <item>15 Mbps</item>
+        <item>10 Mbps</item>
+        <item>8 Mbps</item>
+        <item>6 Mbps</item>
+        <item>4 Mbps</item>
+        <item>3 Mbps</item>
+        <item>1.5 Mbps</item>
+        <item>720 kbps</item>
+        <item>420 kbps</item>
     </string-array>
     <string-array name="download_resolutions_values" translatable="false">
         <item>ORIGINAL</item>
-        <item>P4320</item>
-        <item>P2160</item>
-        <item>P1080</item>
-        <item>P720</item>
-        <item>P480</item>
-        <item>P360</item>
+        <item>MBPS_120</item>
+        <item>MBPS_80</item>
+        <item>MBPS_60</item>
+        <item>MBPS_40</item>
+        <item>MBPS_20</item>
+        <item>MBPS_15</item>
+        <item>MBPS_10</item>
+        <item>MBPS_8</item>
+        <item>MBPS_6</item>
+        <item>MBPS_4</item>
+        <item>MBPS_3</item>
+        <item>MBPS_1_5</item>
+        <item>KBPS_720</item>
+        <item>KBPS_420</item>
     </string-array>
 </resources>
