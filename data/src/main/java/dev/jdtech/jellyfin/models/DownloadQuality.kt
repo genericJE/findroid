@@ -12,7 +12,11 @@ package dev.jdtech.jellyfin.models
  * Naming them by bitrate also makes the label honest: the requested bitrate is always what gets
  * sent, whereas a resolution label is only ever an upper bound the server may fall short of.
  */
-enum class DownloadQuality(val label: String, val maxHeight: Int, val videoBitRate: Int) {
+enum class DownloadQuality(
+    val bitrateLabel: String,
+    val maxHeight: Int,
+    val videoBitRate: Int,
+) {
     ORIGINAL("", 0, 0),
     MBPS_120("120 Mbps", 2160, 120_000_000),
     MBPS_80("80 Mbps", 2160, 80_000_000),
@@ -31,6 +35,22 @@ enum class DownloadQuality(val label: String, val maxHeight: Int, val videoBitRa
 
     val isOriginal: Boolean
         get() = this == ORIGINAL
+
+    /**
+     * The height ceiling, written the usual way. A ceiling and not a promise: the server settles on
+     * whatever resolution the bitrate can carry, so 3 Mbps capped at 720 comes back 1280x640 on 2:1
+     * content. It is shown because it tells the viewer the most they will get for the bitrate.
+     */
+    val resolutionLabel: String
+        get() =
+            when (maxHeight) {
+                2160 -> "4K"
+                else -> "${maxHeight}p"
+            }
+
+    /** Resolution and bitrate together, the way Jellyfin's own client pairs them. */
+    val label: String
+        get() = if (isOriginal) "" else "$resolutionLabel - $bitrateLabel"
 
     /**
      * Width to request alongside [maxHeight], derived from the source's own shape.
