@@ -5,8 +5,13 @@ import dev.jdtech.jellyfin.models.UiText
 
 data class DownloaderState(
     val status: Int = 0,
+    /** For a batch this is the progress of the item currently downloading, not of the batch. */
     val progress: Float = 0f,
     val errorText: UiText? = null,
+    /** 1-based position of the item being downloaded; null for a single item download. */
+    val itemsCompleted: Int? = null,
+    /** Size of the batch; null for a single item download. */
+    val itemsTotal: Int? = null,
 ) {
     /**
      * Really means "keep the downloader card mounted". STATUS_FAILED is in here because the card

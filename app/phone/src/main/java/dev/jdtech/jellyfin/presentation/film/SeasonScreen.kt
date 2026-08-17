@@ -53,6 +53,7 @@ import dev.jdtech.jellyfin.presentation.film.components.ItemTopBar
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
 import dev.jdtech.jellyfin.presentation.utils.rememberSafePadding
+import dev.jdtech.jellyfin.utils.DownloadEntry
 import dev.jdtech.jellyfin.utils.ObserveAsEvents
 import java.util.UUID
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -70,6 +71,7 @@ fun SeasonScreen(
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
+    val queueEntries by downloaderViewModel.queueEntries.collectAsStateWithLifecycle()
 
     LaunchedEffect(true) { viewModel.loadSeason(seasonId = seasonId) }
 
@@ -87,6 +89,7 @@ fun SeasonScreen(
     SeasonScreenLayout(
         state = state,
         downloaderState = downloaderState,
+        queueEntries = queueEntries,
         onAction = { action ->
             when (action) {
                 is SeasonAction.Play -> {
@@ -111,6 +114,7 @@ fun SeasonScreen(
 private fun SeasonScreenLayout(
     state: SeasonState,
     downloaderState: DownloaderState,
+    queueEntries: Map<UUID, DownloadEntry>,
     onAction: (SeasonAction) -> Unit,
     onDownloaderAction: (DownloaderAction) -> Unit,
 ) {
@@ -216,6 +220,7 @@ private fun SeasonScreenLayout(
                         episode = episode,
                         onClick = { onAction(SeasonAction.NavigateToItem(episode)) },
                         modifier = Modifier.padding(start = paddingStart, end = paddingEnd),
+                        downloadEntry = queueEntries[episode.id],
                     )
                 }
             }
@@ -252,6 +257,7 @@ private fun SeasonScreenLayoutPreview() {
         SeasonScreenLayout(
             state = SeasonState(season = dummySeason),
             downloaderState = DownloaderState(),
+            queueEntries = emptyMap(),
             onAction = {},
             onDownloaderAction = {},
         )

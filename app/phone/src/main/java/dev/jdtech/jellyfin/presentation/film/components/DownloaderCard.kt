@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -76,15 +77,33 @@ fun DownloaderCard(state: DownloaderState, onCancelClick: () -> Unit, onRetryCli
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.medium),
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                // Local vals: DownloaderState lives in another module, so its nullable properties
+                // cannot be smart cast here.
+                val itemsTotal = state.itemsTotal
+                val itemsCompleted = state.itemsCompleted
+                val counter =
+                    if (itemsTotal != null && itemsCompleted != null) "$itemsCompleted/$itemsTotal"
+                    else null
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = statusText,
-                        color = textColor,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small)) {
+                        Text(
+                            text = statusText,
+                            color = textColor,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        if (counter != null) {
+                            Text(
+                                text = counter,
+                                modifier = Modifier.alpha(0.7f),
+                                color = textColor,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
                     Text(
                         text = animatedProgress.times(100).roundToInt().toString() + "%",
                         color = textColor,
@@ -160,6 +179,24 @@ private fun DownloaderCardDownloadingPreview() {
     FindroidTheme {
         DownloaderCard(
             state = DownloaderState(status = DownloadManager.STATUS_RUNNING, progress = 0.5f),
+            onCancelClick = {},
+            onRetryClick = {},
+        )
+    }
+}
+
+@Composable
+@Preview
+private fun DownloaderCardBatchPreview() {
+    FindroidTheme {
+        DownloaderCard(
+            state =
+                DownloaderState(
+                    status = DownloadManager.STATUS_RUNNING,
+                    progress = 0.84f,
+                    itemsCompleted = 3,
+                    itemsTotal = 13,
+                ),
             onCancelClick = {},
             onRetryClick = {},
         )

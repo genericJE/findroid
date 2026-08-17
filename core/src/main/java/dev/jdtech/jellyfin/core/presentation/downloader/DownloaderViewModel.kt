@@ -28,8 +28,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -42,6 +46,15 @@ constructor(private val downloader: Downloader, private val downloadQueue: Downl
 
     private val eventsChannel = Channel<DownloaderEvent>()
     val events = eventsChannel.receiveAsFlow()
+
+    /**
+     * Per item view of the sequential queue, so a list screen can mark exactly which of its rows is
+     * downloading. Empty whenever sequential downloads are off, because nothing is ever queued.
+     */
+    val queueEntries: StateFlow<Map<UUID, DownloadEntry>> =
+        downloadQueue.state
+            .map { snapshot -> snapshot.entries.associateBy { it.itemId } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     var downloadId: Long? = null
     var downloadItem: FindroidItem? = null
@@ -437,27 +450,28 @@ internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState 
     val completed = count { it.status == DownloadEntryStatus.SUCCEEDED }
     val active = firstOrNull { !it.status.isTerminal }
     val denominator = total.coerceAtLeast(1)
-    val activeFraction = (active?.progress?.coerceAtLeast(0) ?: 0).div(100f)
-    // Weighted by the active item's own progress, so "30%" means 30% of the batch rather than
-    // "3 of 10 episodes have been started".
-    val progress = ((completed + activeFraction) / denominator).coerceIn(0f, 1f)
+    // A batch reports the CURRENT item's progress, not a batch average: "downloading episode 3 of
+    // 13, 84% of it done" is what a user waiting on a specific episode needs to see. The n/total
+    // counter carries the batch-level picture instead.
+    val itemProgress = (active?.progress?.coerceAtLeast(0) ?: 0).div(100f).coerceIn(0f, 1f)
+    // 1-based position of the item being worked on right now.
+    val position = (completed + 1).coerceAtMost(denominator)
+    val counted = denominator > 1
 
     if (active != null) {
-        return when (active.status) {
-            DownloadEntryStatus.RUNNING ->
-                DownloaderState(status = DownloadManager.STATUS_RUNNING, progress = progress)
-            DownloadEntryStatus.PAUSED ->
-                DownloaderState(status = DownloadManager.STATUS_PAUSED, progress = progress)
-            // QUEUED or PREPARING: accepted, but no bytes are moving yet. Once part of the batch
-            // is done, stay on the determinate bar rather than flicking back to indeterminate in
-            // every gap between items.
-            else ->
-                if (completed > 0) {
-                    DownloaderState(status = DownloadManager.STATUS_RUNNING, progress = progress)
-                } else {
-                    DownloaderState(status = DownloadManager.STATUS_PENDING, progress = progress)
-                }
-        }
+        val status =
+            when (active.status) {
+                DownloadEntryStatus.RUNNING -> DownloadManager.STATUS_RUNNING
+                DownloadEntryStatus.PAUSED -> DownloadManager.STATUS_PAUSED
+                // QUEUED or PREPARING: accepted, but no bytes are moving for this item yet.
+                else -> DownloadManager.STATUS_PENDING
+            }
+        return DownloaderState(
+            status = status,
+            progress = itemProgress,
+            itemsCompleted = position.takeIf { counted },
+            itemsTotal = denominator.takeIf { counted },
+        )
     }
 
     // The whole batch is terminal. Surface a failure only now, so one bad episode does not put the
@@ -466,10 +480,17 @@ internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState 
     return if (failure != null) {
         DownloaderState(
             status = DownloadManager.STATUS_FAILED,
-            progress = progress,
+            progress = 0f,
             errorText = failure.errorText,
+            itemsCompleted = completed.takeIf { counted },
+            itemsTotal = denominator.takeIf { counted },
         )
     } else {
-        DownloaderState(status = DownloadManager.STATUS_SUCCESSFUL, progress = 1f)
+        DownloaderState(
+            status = DownloadManager.STATUS_SUCCESSFUL,
+            progress = 1f,
+            itemsCompleted = completed.takeIf { counted },
+            itemsTotal = denominator.takeIf { counted },
+        )
     }
 }

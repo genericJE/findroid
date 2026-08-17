@@ -25,15 +25,44 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyEpisode
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
+import dev.jdtech.jellyfin.utils.DownloadEntry
+import dev.jdtech.jellyfin.utils.DownloadEntryStatus
 
 @Composable
-fun EpisodeCard(episode: FindroidEpisode, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun EpisodeCard(
+    episode: FindroidEpisode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    downloadEntry: DownloadEntry? = null,
+) {
     val backgroundColor = MaterialTheme.colorScheme.background
+
+    // Only entries that still have work to do get an indicator; a finished one is already
+    // covered by the downloaded badge.
+    val activeEntry = downloadEntry?.takeIf { !it.status.isTerminal }
+    val entryProgress =
+        activeEntry
+            ?.takeIf { it.status == DownloadEntryStatus.RUNNING && it.progress >= 0 }
+            ?.let { it.progress / 100f }
+    val statusText =
+        when (activeEntry?.status) {
+            DownloadEntryStatus.QUEUED -> stringResource(CoreR.string.download_queued)
+            DownloadEntryStatus.PREPARING -> stringResource(CoreR.string.download_pending)
+            DownloadEntryStatus.PAUSED -> stringResource(CoreR.string.download_paused)
+            DownloadEntryStatus.RUNNING ->
+                if (activeEntry.progress >= 0) {
+                    stringResource(CoreR.string.download_progress, activeEntry.progress)
+                } else {
+                    stringResource(CoreR.string.download_downloading)
+                }
+            else -> null
+        }
 
     Row(
         modifier =
@@ -53,6 +82,7 @@ fun EpisodeCard(episode: FindroidEpisode, onClick: () -> Unit, modifier: Modifie
                 modifier = Modifier.align(Alignment.TopEnd).padding(MaterialTheme.spacings.small),
                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
             ) {
+                if (activeEntry != null) DownloadingBadge(progress = entryProgress)
                 if (episode.isDownloaded()) DownloadedBadge()
                 if (episode.played) PlayedBadge()
             }
@@ -71,13 +101,25 @@ fun EpisodeCard(episode: FindroidEpisode, onClick: () -> Unit, modifier: Modifie
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    text = episode.overview,
-                    modifier = Modifier.alpha(0.7f),
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                if (statusText != null) {
+                    // Swap the overview for the download status rather than adding a line: the
+                    // card is a fixed height and a third row would be clipped.
+                    Text(
+                        text = statusText,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text(
+                        text = episode.overview,
+                        modifier = Modifier.alpha(0.7f),
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Canvas(
                 modifier =
