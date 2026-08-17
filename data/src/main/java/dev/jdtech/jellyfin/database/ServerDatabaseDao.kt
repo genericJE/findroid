@@ -111,6 +111,13 @@ interface ServerDatabaseDao {
     @Query("UPDATE sources SET path = :path WHERE id = :id")
     fun setSourcePath(id: String, path: String)
 
+    @Query("UPDATE sources SET downloadQuality = :downloadQuality WHERE id = :id")
+    fun setSourceDownloadQuality(id: String, downloadQuality: String)
+
+    // type is stored as its enum name, not its ordinal.
+    @Query("SELECT * FROM sources WHERE type = 'LOCAL' AND downloadQuality IS NULL")
+    fun getSourcesWithoutDownloadQuality(): List<FindroidSourceDto>
+
     @Query("DELETE FROM sources WHERE id = :id") fun deleteSource(id: String)
 
     @Query("DELETE FROM movies WHERE id = :id") fun deleteMovie(id: UUID)

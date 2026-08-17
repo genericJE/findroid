@@ -23,6 +23,7 @@ import coil3.svg.SvgDecoder
 import com.google.android.material.color.DynamicColors
 import dagger.hilt.android.HiltAndroidApp
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.work.DownloadQualityBackfillWorker
 import dev.jdtech.jellyfin.work.MpvCleanupWorker
 import dev.jdtech.jellyfin.work.SyncWorker
 import javax.inject.Inject
@@ -65,6 +66,20 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
 
         scheduleUserDataSync(workManager)
         scheduleMpvCleanup(workManager)
+        scheduleDownloadQualityBackfill(workManager)
+    }
+
+    /**
+     * Reads the quality of downloads made before it was recorded. KEEP rather than REPLACE so a
+     * run already under way is left alone; it re-runs on the next launch while anything is still
+     * missing, which covers a file that was not readable the first time.
+     */
+    private fun scheduleDownloadQualityBackfill(workManager: WorkManager) {
+        workManager.enqueueUniqueWork(
+            DownloadQualityBackfillWorker.WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<DownloadQualityBackfillWorker>().build(),
+        )
     }
 
     @OptIn(ExperimentalCoilApi::class, ExperimentalTime::class)

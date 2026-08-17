@@ -15,8 +15,8 @@ data class FindroidSource(
     val size: Long,
     val mediaStreams: List<FindroidMediaStream>,
     val downloadId: Long? = null,
-    /** Quality a downloaded copy was fetched at; null for a remote source or a legacy download. */
-    val downloadQuality: DownloadQuality? = null,
+    /** What a downloaded copy is, ready to show; null for a remote source or an unread one. */
+    val downloadQuality: String? = null,
 )
 
 suspend fun MediaSourceInfo.toFindroidSource(
@@ -57,7 +57,7 @@ fun FindroidSourceDto.toFindroidSource(serverDatabaseDao: ServerDatabaseDao): Fi
         mediaStreams =
             serverDatabaseDao.getMediaStreamsBySourceId(id).map { it.toFindroidMediaStream() },
         downloadId = downloadId,
-        downloadQuality = downloadQuality?.let { DownloadQuality.fromName(it) },
+        downloadQuality = downloadQuality,
     )
 }
 

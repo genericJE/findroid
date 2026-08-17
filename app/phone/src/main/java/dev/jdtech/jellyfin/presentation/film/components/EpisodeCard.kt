@@ -52,10 +52,6 @@ fun EpisodeCard(
         episode.sources
             .firstOrNull { it.type == FindroidSourceType.LOCAL }
             ?.downloadQuality
-            ?.let { quality ->
-                if (quality.isOriginal) stringResource(CoreR.string.download_quality_original)
-                else quality.label
-            }
 
     val activeEntry = downloadEntry?.takeIf { !it.status.isTerminal }
     val entryProgress =

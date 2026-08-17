@@ -13,9 +13,10 @@ data class FindroidSourceDto(
     val path: String,
     val downloadId: Long? = null,
     /**
-     * Name of the [DownloadQuality] this copy was fetched at, or null for a source downloaded
-     * before the column existed. A transcode has different dimensions to the item's own media
-     * streams, so this is the only record of what is actually on disk.
+     * What this copy is, ready to show: the tier that was asked for while it is still downloading,
+     * replaced by what the finished file measures as. Null until either is known. A transcode has
+     * different dimensions to the item's own media streams, so this is the only record of what is
+     * actually on disk.
      */
     val downloadQuality: String? = null,
 )
@@ -23,7 +24,7 @@ data class FindroidSourceDto(
 fun FindroidSource.toFindroidSourceDto(
     itemId: UUID,
     path: String,
-    downloadQuality: DownloadQuality = DownloadQuality.ORIGINAL,
+    downloadQuality: String? = null,
 ): FindroidSourceDto {
     return FindroidSourceDto(
         id = id,
@@ -31,6 +32,6 @@ fun FindroidSource.toFindroidSourceDto(
         name = name,
         type = FindroidSourceType.LOCAL,
         path = path,
-        downloadQuality = downloadQuality.name,
+        downloadQuality = downloadQuality,
     )
 }

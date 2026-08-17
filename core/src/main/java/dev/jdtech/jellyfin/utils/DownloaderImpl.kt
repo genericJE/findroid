@@ -160,7 +160,12 @@ class DownloaderImpl(
                 }
             }
 
-            val sourceDto = source.toFindroidSourceDto(item.id, path.path.orEmpty(), quality)
+            // The tier asked for, shown while the download runs; DownloadReceiver replaces it with
+            // what the finished file measures as.
+            val requestedQuality =
+                if (quality.isOriginal) null else quality.label
+            val sourceDto =
+                source.toFindroidSourceDto(item.id, path.path.orEmpty(), requestedQuality)
 
             database.insertSource(sourceDto.copy(downloadId = downloadId))
             database.insertUserData(item.toFindroidUserDataDto(jellyfinRepository.getUserId()))

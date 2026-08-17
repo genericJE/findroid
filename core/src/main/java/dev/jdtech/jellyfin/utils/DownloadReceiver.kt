@@ -36,6 +36,12 @@ class DownloadReceiver : BroadcastReceiver() {
                     val successfulRename = File(source.path).renameTo(File(path))
                     if (successfulRename) {
                         database.setSourcePath(source.id, path)
+                        // Now the bytes are on disk, record what they actually are rather than
+                        // what was asked for; the server often delivers below the requested
+                        // ceiling.
+                        readDownloadedQuality(path)?.let { quality ->
+                            database.setSourceDownloadQuality(source.id, quality)
+                        }
                     } else {
                         val items = mutableListOf<FindroidItem>()
                         items.addAll(
