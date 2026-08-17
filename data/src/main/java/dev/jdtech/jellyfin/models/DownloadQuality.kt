@@ -8,6 +8,8 @@ package dev.jdtech.jellyfin.models
  */
 enum class DownloadQuality(val maxHeight: Int) {
     ORIGINAL(0),
+    P4320(4320),
+    P2160(2160),
     P1080(1080),
     P720(720),
     P480(480),

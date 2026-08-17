@@ -19,6 +19,9 @@ class QualitySelectionDialogFragment(private val viewModel: PlayerViewModel) : D
             qualities.map { quality ->
                 when {
                     quality.isOriginal -> getString(R.string.quality_original)
+                    // The tall tiers are known by their marketing names, not their line count.
+                    quality.maxHeight >= 4320 -> getString(R.string.quality_8k)
+                    quality.maxHeight >= 2160 -> getString(R.string.quality_4k)
                     else -> getString(R.string.quality_height, quality.maxHeight)
                 }
             }
