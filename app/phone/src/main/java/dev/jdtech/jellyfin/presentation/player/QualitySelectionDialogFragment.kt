@@ -11,18 +11,31 @@ import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.player.local.R
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import java.lang.IllegalStateException
+import java.util.Locale
 
 class QualitySelectionDialogFragment(private val viewModel: PlayerViewModel) : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val qualities = DownloadQuality.entries
+        val sourceWidth = viewModel.currentSourceWidth
+        val sourceHeight = viewModel.currentSourceHeight
         val qualityTexts =
             qualities.map { quality ->
-                when {
-                    quality.isOriginal -> getString(R.string.quality_original)
-                    // The tall tiers are known by their marketing names, not their line count.
-                    quality.maxHeight >= 4320 -> getString(R.string.quality_8k)
-                    quality.maxHeight >= 2160 -> getString(R.string.quality_4k)
-                    else -> getString(R.string.quality_height, quality.maxHeight)
+                val name =
+                    when {
+                        quality.isOriginal -> getString(R.string.quality_original)
+                        // The tall tiers are known by their marketing names, not their line count.
+                        quality.maxHeight >= 4320 -> getString(R.string.quality_8k)
+                        quality.maxHeight >= 2160 -> getString(R.string.quality_4k)
+                        else -> getString(R.string.quality_height, quality.maxHeight)
+                    }
+                if (quality.isOriginal) {
+                    name
+                } else {
+                    // Exact for the stream in hand: the rate follows the source's shape, so the
+                    // same tier costs more on wider content.
+                    val mbps =
+                        quality.bitrateFor(quality.widthFor(sourceWidth, sourceHeight)) / 1_000_000.0
+                    getString(R.string.quality_with_bitrate, name, formatMbps(mbps))
                 }
             }
 
@@ -38,6 +51,11 @@ class QualitySelectionDialogFragment(private val viewModel: PlayerViewModel) : D
             builder.create()
         } ?: throw IllegalStateException("Activity cannot be null")
     }
+
+    /** One decimal below 10 Mbps, none above: "6.5 Mbps" but "232 Mbps". */
+    private fun formatMbps(mbps: Double): String =
+        if (mbps < 10) String.format(Locale.getDefault(), "%.1f", mbps)
+        else String.format(Locale.getDefault(), "%.0f", mbps)
 
     override fun onDestroy() {
         super.onDestroy()

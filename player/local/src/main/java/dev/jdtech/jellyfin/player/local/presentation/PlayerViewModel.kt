@@ -94,6 +94,23 @@ constructor(
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
     private var currentMediaItemSegments: List<FindroidSegment> = emptyList()
 
+    /**
+     * The item being played, looked up by media id rather than index: the view model's list and the
+     * player's playlist are grown separately and need not line up.
+     */
+    private val currentPlayerItem: PlayerItem?
+        get() =
+            player.currentMediaItem?.mediaId?.let { id ->
+                items.firstOrNull { it.itemId.toString() == id }
+            }
+
+    /** Source dimensions of what is playing, so a quality can be labelled with its real bitrate. */
+    val currentSourceWidth: Int?
+        get() = currentPlayerItem?.sourceWidth
+
+    val currentSourceHeight: Int?
+        get() = currentPlayerItem?.sourceHeight
+
     /** Quality the current stream is served at. [DownloadQuality.ORIGINAL] means direct play. */
     var currentQuality: DownloadQuality = DownloadQuality.fromName(savedStateHandle["quality"])
         private set
