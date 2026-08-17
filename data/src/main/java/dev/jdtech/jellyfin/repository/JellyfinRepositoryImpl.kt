@@ -369,6 +369,7 @@ class JellyfinRepositoryImpl(
     ): String =
         withContext(Dispatchers.IO) {
             try {
+                val maxWidth = quality.widthFor(sourceWidth, sourceHeight)
                 jellyfinApi.videosApi.getVideoStreamByContainerUrl(
                     itemId,
                     container = "ts",
@@ -376,11 +377,11 @@ class JellyfinRepositoryImpl(
                     mediaSourceId = mediaSourceId,
                     videoCodec = "h264",
                     audioCodec = "aac",
-                    videoBitRate = quality.videoBitRate,
+                    videoBitRate = quality.bitrateFor(maxWidth),
                     audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
                     // The width has to match the source's shape or the resolution comes out
                     // wrong -- see DownloadQuality.widthFor.
-                    maxWidth = quality.widthFor(sourceWidth, sourceHeight),
+                    maxWidth = maxWidth,
                     maxHeight = quality.maxHeight,
                     subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
                 )
@@ -400,6 +401,7 @@ class JellyfinRepositoryImpl(
     ): String =
         withContext(Dispatchers.IO) {
             try {
+                val hlsMaxWidth = quality.widthFor(sourceWidth, sourceHeight)
                 val url =
                     jellyfinApi.api.dynamicHlsApi.getMasterHlsVideoPlaylistUrl(
                         itemId = itemId,
@@ -409,11 +411,11 @@ class JellyfinRepositoryImpl(
                         playSessionId = playSessionId,
                         videoCodec = "h264",
                         audioCodec = "aac",
-                        videoBitRate = quality.videoBitRate,
+                        videoBitRate = quality.bitrateFor(hlsMaxWidth),
                         audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
                         // The width has to match the source's shape or the resolution comes out
                         // wrong -- see DownloadQuality.widthFor.
-                        maxWidth = quality.widthFor(sourceWidth, sourceHeight),
+                        maxWidth = hlsMaxWidth,
                         maxHeight = quality.maxHeight,
                         subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
                         context = EncodingContext.STREAMING,
