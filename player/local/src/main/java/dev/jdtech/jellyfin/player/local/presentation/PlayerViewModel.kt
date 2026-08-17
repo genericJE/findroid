@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidSegment
 import dev.jdtech.jellyfin.models.FindroidSegmentType
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
@@ -66,6 +67,7 @@ constructor(
                 currentTrickplay = null,
                 currentChapters = emptyList(),
                 fileLoaded = false,
+                canSelectQuality = false,
             )
         )
     val uiState = _uiState.asStateFlow()
@@ -80,6 +82,8 @@ constructor(
         val currentTrickplay: Trickplay?,
         val currentChapters: List<PlayerChapter>,
         val fileLoaded: Boolean,
+        /** False for a downloaded copy: there is no server side transcode to switch to. */
+        val canSelectQuality: Boolean,
     )
 
     private var items: MutableList<PlayerItem> = mutableListOf()
@@ -89,6 +93,28 @@ constructor(
     private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
     private var currentMediaItemSegments: List<FindroidSegment> = emptyList()
+
+    /** Quality the current stream is served at. [DownloadQuality.ORIGINAL] means direct play. */
+    var currentQuality: DownloadQuality = DownloadQuality.fromName(savedStateHandle["quality"])
+        private set
+
+    /**
+     * Names the server side encoding job so it can be stopped again. Rotated on every switch, so a
+     * new transcode never inherits the job the previous one left behind.
+     */
+    private var playSessionId: String =
+        savedStateHandle["playSessionId"]
+            ?: UUID.randomUUID().toString().also { savedStateHandle["playSessionId"] = it }
+
+    /**
+     * Item the per-item setup in [onMediaItemTransition] has already run for. A quality switch
+     * re-sets the whole playlist and so reports a transition back to the item that is already
+     * playing; redoing the setup would re-post playback start and re-download the trickplay tiles.
+     */
+    private var preparedItemId: UUID? = null
+
+    /** A switch replaces the whole playlist; a second one landing halfway through would race it. */
+    private var isSwitchingQuality: Boolean = false
 
     // Segments preferences
     var segmentsSkipButton: Boolean = false
@@ -169,6 +195,7 @@ constructor(
 
     fun initializePlayer(itemId: UUID, itemKind: String, startFromBeginning: Boolean) {
         player.addListener(this)
+        preparedItemId = null
 
         viewModelScope.launch {
             val startItem =
@@ -215,10 +242,22 @@ constructor(
         }
     }
 
-    private fun PlayerItem.toMediaItem(): MediaItem {
-        val streamUrl = mediaSourceUri
+    private suspend fun PlayerItem.toMediaItem(): MediaItem {
+        // A downloaded copy has no server behind it, so it always plays as it was stored.
+        val transcode = !currentQuality.isOriginal && !isLocalSource
+        val streamUrl =
+            if (transcode) {
+                repository
+                    .getTranscodedHlsUrl(itemId, mediaSourceId, currentQuality, playSessionId)
+                    .ifBlank { mediaSourceUri }
+            } else {
+                mediaSourceUri
+            }
+        // A transcode is requested with subtitleMethod = EXTERNAL, which drops the container's own
+        // text tracks, so they have to be re-attached as sidecar files.
+        val subtitles = externalSubtitles + if (transcode) embeddedSubtitles else emptyList()
         val mediaSubtitles =
-            externalSubtitles.map { externalSubtitle ->
+            subtitles.map { externalSubtitle ->
                 MediaItem.SubtitleConfiguration.Builder(externalSubtitle.uri)
                     .setLabel(
                         externalSubtitle.title.ifBlank { application.getString(R.string.external) }
@@ -228,7 +267,8 @@ constructor(
                     .build()
             }
 
-        Timber.d("Stream url: $streamUrl")
+        // Deliberately not logging the URL: a transcode URL carries the access token.
+        Timber.d("Playing $name at $currentQuality, transcoded: $transcode")
         val mediaItem =
             MediaItem.Builder()
                 .setMediaId(itemId.toString())
@@ -245,7 +285,9 @@ constructor(
         val mediaId = player.currentMediaItem?.mediaId
         val position = player.currentPosition
         val duration = player.duration
+        val activePlaySessionId = playSessionId.takeUnless { currentQuality.isOriginal }
         GlobalScope.launch {
+            activePlaySessionId?.let { repository.stopEncodingProcess(it) }
             delay(200L)
             try {
                 if (mediaId != null && duration != C.TIME_UNSET) {
@@ -339,6 +381,13 @@ constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
         savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
+        val itemId = mediaItem?.mediaId?.let(UUID::fromString)
+        if (itemId != null && itemId == preparedItemId) {
+            // Same item as before: a quality switch, not a real transition. Everything below is
+            // per item and already done.
+            return
+        }
+        preparedItemId = itemId
         viewModelScope.launch {
             try {
                 items
@@ -360,6 +409,7 @@ constructor(
                                 currentSegment = null,
                                 currentChapters = item.chapters,
                                 fileLoaded = false,
+                                canSelectQuality = !item.isLocalSource,
                             )
                         }
 
@@ -477,6 +527,56 @@ constructor(
                     )
                     .setTrackTypeDisabled(trackType, false)
                     .build()
+        }
+    }
+
+    /**
+     * Switches the current item to a server side transcode at [quality], or back to direct play at
+     * [DownloadQuality.ORIGINAL], keeping both the queue and the playback position.
+     */
+    fun selectQuality(quality: DownloadQuality) {
+        if (quality == currentQuality || isSwitchingQuality) return
+        // Nothing is playing yet, so there is no stream to re-point and no position to keep.
+        if (items.isEmpty() || player.currentMediaItem == null) return
+
+        isSwitchingQuality = true
+        val previousPlaySessionId = playSessionId.takeUnless { currentQuality.isOriginal }
+        currentQuality = quality
+        savedStateHandle["quality"] = quality.name
+        playSessionId = UUID.randomUUID().toString()
+        savedStateHandle["playSessionId"] = playSessionId
+
+        viewModelScope.launch {
+            try {
+                val mediaItemIndex = player.currentMediaItemIndex
+                val position = player.currentPosition
+                // Whether the viewer had it paused is part of what a switch has to preserve.
+                val wasPlaying = player.playWhenReady
+                _uiState.update { it.copy(fileLoaded = false) }
+
+                val mediaItems = items.map { it.toMediaItem() }
+
+                // stop() before swapping: the transcode almost always has a different resolution
+                // to the stream being replaced, and letting the renderers carry over leaves the
+                // old video output alive alongside the new one — both drawing, at both sizes.
+                // Stopping releases them so the new stream configures a codec of its own.
+                player.stop()
+
+                // setMediaItems + prepare rather than replaceMediaItem: it rebuilds the queue
+                // around the item being played instead of dropping the surrounding episodes, and
+                // it is the only route MPVPlayer implements. Handing the position to
+                // setMediaItems rather than seeking after prepare means the server is asked for
+                // one stream, not two.
+                player.setMediaItems(mediaItems, mediaItemIndex, position)
+                player.prepare()
+                player.playWhenReady = wasPlaying
+            } catch (e: Exception) {
+                Timber.e(e)
+            } finally {
+                isSwitchingQuality = false
+            }
+
+            previousPlaySessionId?.let { repository.stopEncodingProcess(it) }
         }
     }
 

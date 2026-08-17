@@ -37,6 +37,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.jdtech.jellyfin.databinding.ActivityPlayerBinding
 import dev.jdtech.jellyfin.player.local.presentation.PlayerEvents
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
+import dev.jdtech.jellyfin.presentation.player.QualitySelectionDialogFragment
 import dev.jdtech.jellyfin.presentation.player.SpeedSelectionDialogFragment
 import dev.jdtech.jellyfin.presentation.player.TrackSelectionDialogFragment
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
@@ -138,6 +139,13 @@ class PlayerActivity : BasePlayerActivity() {
         val pipButton = binding.playerView.findViewById<ImageButton>(R.id.btn_pip)
         val lockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_lockview)
         val unlockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_unlock)
+        val qualityButton = binding.playerView.findViewById<ImageButton>(R.id.btn_quality)
+        val qualitySpace = binding.playerView.findViewById<Space>(R.id.space_quality)
+
+        // Switching quality means re-setting the playlist, and MPVPlayer.prepare() reloads it from
+        // the first entry without moving mpv's playlist cursor back, which would drop the viewer
+        // into a different episode. Not offered on that backend.
+        val isQualitySelectionSupported = !appPreferences.getValue(appPreferences.playerMpv)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -197,6 +205,11 @@ class PlayerActivity : BasePlayerActivity() {
                                 playerControlView.setExtraAdGroupMarkers(null, null)
                             }
 
+                            // Quality — a server side transcode is meaningless for a download
+                            val showQuality = canSelectQuality && isQualitySelectionSupported
+                            qualityButton.isVisible = showQuality
+                            qualitySpace.isVisible = showQuality
+
                             // File Loaded
                             if (fileLoaded) {
                                 audioButton.isEnabled = true
@@ -209,6 +222,8 @@ class PlayerActivity : BasePlayerActivity() {
                                 speedButton.imageAlpha = 255
                                 pipButton.isEnabled = true
                                 pipButton.imageAlpha = 255
+                                qualityButton.isEnabled = true
+                                qualityButton.imageAlpha = 255
                             }
                         }
                     }
@@ -270,6 +285,11 @@ class PlayerActivity : BasePlayerActivity() {
         speedButton.isEnabled = false
         speedButton.imageAlpha = 75
 
+        qualityButton.isEnabled = false
+        qualityButton.imageAlpha = 75
+        qualityButton.isVisible = false
+        qualitySpace.isVisible = false
+
         if (isPipSupported) {
             pipButton.isEnabled = false
             pipButton.imageAlpha = 75
@@ -312,6 +332,11 @@ class PlayerActivity : BasePlayerActivity() {
         }
 
         pipButton.setOnClickListener { pictureInPicture() }
+
+        qualityButton.setOnClickListener {
+            QualitySelectionDialogFragment(viewModel)
+                .show(supportFragmentManager, "qualityselectiondialog")
+        }
 
         // Set marker color
         val timeBar = binding.playerView.findViewById<DefaultTimeBar>(R.id.exo_progress)

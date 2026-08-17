@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.repository
 
 import android.content.Context
+import android.net.Uri
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -33,10 +34,13 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.extensions.dynamicHlsApi
+import org.jellyfin.sdk.api.client.extensions.hlsSegmentApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceOptionsDto
 import org.jellyfin.sdk.model.api.DeviceProfile
+import org.jellyfin.sdk.model.api.EncodingContext
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
@@ -384,6 +388,64 @@ class JellyfinRepositoryImpl(
                 ""
             }
         }
+
+    override suspend fun getTranscodedHlsUrl(
+        itemId: UUID,
+        mediaSourceId: String,
+        quality: DownloadQuality,
+        playSessionId: String,
+    ): String =
+        withContext(Dispatchers.IO) {
+            try {
+                val url =
+                    jellyfinApi.api.dynamicHlsApi.getMasterHlsVideoPlaylistUrl(
+                        itemId = itemId,
+                        static = false,
+                        deviceId = jellyfinApi.api.deviceInfo.id,
+                        mediaSourceId = mediaSourceId,
+                        playSessionId = playSessionId,
+                        videoCodec = "h264",
+                        audioCodec = "aac",
+                        videoBitRate = quality.videoBitRate,
+                        audioBitRate = TRANSCODE_AUDIO_BIT_RATE,
+                        // Both bounds, deliberately: the server ignores maxHeight on its own and
+                        // hands back the original resolution, which looks like a working quality
+                        // switch that changed nothing.
+                        maxWidth = quality.maxWidth,
+                        maxHeight = quality.maxHeight,
+                        subtitleMethod = SubtitleDeliveryMethod.EXTERNAL,
+                        context = EncodingContext.STREAMING,
+                        segmentContainer = "ts",
+                        enableAdaptiveBitrateStreaming = false,
+                    )
+                // The SDK builds this URL with includeCredentials = false and the player sends no
+                // headers, so the token has to ride in the query string. Jellyfin copies the query
+                // onto the variant playlist and every segment URL, so authenticating the master
+                // playlist is enough.
+                val accessToken = jellyfinApi.api.accessToken ?: return@withContext url
+                Uri.parse(url)
+                    .buildUpon()
+                    .appendQueryParameter("ApiKey", accessToken)
+                    .build()
+                    .toString()
+            } catch (e: Exception) {
+                Timber.e(e)
+                ""
+            }
+        }
+
+    override suspend fun stopEncodingProcess(playSessionId: String) {
+        withContext(Dispatchers.IO) {
+            try {
+                jellyfinApi.api.hlsSegmentApi.stopEncodingProcess(
+                    deviceId = jellyfinApi.api.deviceInfo.id,
+                    playSessionId = playSessionId,
+                )
+            } catch (e: Exception) {
+                Timber.e(e)
+            }
+        }
+    }
 
     override suspend fun getSegments(itemId: UUID): List<FindroidSegment> =
         withContext(Dispatchers.IO) {

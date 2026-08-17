@@ -104,6 +104,33 @@ interface JellyfinRepository {
         quality: DownloadQuality,
     ): String
 
+    /**
+     * URL of an HLS master playlist for a server side transcode of [itemId] at [quality].
+     *
+     * Unlike [getTranscodedStreamUrl] this is a segmented VOD playlist, so the player is told the
+     * full duration up front and can seek anywhere in it. A progressive `stream.ts` transcode
+     * cannot do that: it is chunked, carries no Content-Length and refuses Range requests.
+     *
+     * [playSessionId] names the encoding job the server starts, so it can be torn down again with
+     * [stopEncodingProcess].
+     *
+     * The returned URL carries the access token as a query parameter, because the SDK builds these
+     * URLs without credentials and the player attaches no auth headers. Treat it as a secret and
+     * never log it. Returns an empty string on failure, matching [getStreamUrl].
+     */
+    suspend fun getTranscodedHlsUrl(
+        itemId: UUID,
+        mediaSourceId: String,
+        quality: DownloadQuality,
+        playSessionId: String,
+    ): String
+
+    /**
+     * Asks the server to tear down the encoding job started for [playSessionId]. Best effort: a
+     * failure only means the job lingers until the server's idle reaper collects it.
+     */
+    suspend fun stopEncodingProcess(playSessionId: String)
+
     suspend fun getSegments(itemId: UUID): List<FindroidSegment>
 
     suspend fun getTrickplayData(itemId: UUID, width: Int, index: Int): ByteArray?

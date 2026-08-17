@@ -15,6 +15,14 @@ data class PlayerItem(
     val indexNumber: Int? = null,
     val indexNumberEnd: Int? = null,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
+    /**
+     * Subtitle tracks that live inside the container. Direct play surfaces them through the
+     * player's own track list, so they are only attached to the [androidx.media3.common.MediaItem]
+     * when the stream is a transcode, which strips them.
+     */
+    val embeddedSubtitles: List<ExternalSubtitle> = emptyList(),
     val chapters: List<PlayerChapter> = emptyList(),
     val trickplayInfo: TrickplayInfo? = null,
+    /** True when [mediaSourceUri] points at a downloaded file rather than at the server. */
+    val isLocalSource: Boolean = false,
 ) : Parcelable

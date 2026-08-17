@@ -293,7 +293,9 @@ class DownloaderImpl(
         storageIndex: Int = 0,
     ) {
         val storageLocation = context.getExternalFilesDirs(null)[storageIndex]
-        for (mediaStream in source.mediaStreams.filter { it.isExternal }) {
+        // A stream without a delivery URL is one the server will not serve as a separate file, so
+        // there is nothing to fetch. path is nullable now, and this loop dereferences it.
+        for (mediaStream in source.mediaStreams.filter { it.isExternal && it.path != null }) {
             val id = UUID.randomUUID()
             val streamPath =
                 Uri.fromFile(

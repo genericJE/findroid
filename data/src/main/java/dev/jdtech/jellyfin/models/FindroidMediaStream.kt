@@ -28,7 +28,10 @@ fun MediaStream.toFindroidMediaStream(jellyfinRepository: JellyfinRepository): F
         type = type,
         codec = codec.orEmpty(),
         isExternal = isExternal,
-        path = jellyfinRepository.getBaseUrl() + deliveryUrl,
+        // deliveryUrl is null for subtitle codecs the server will not hand out as a sidecar file
+        // (PGS, DVD, ...). Concatenating regardless produced the literal path ".../null", which
+        // every isNullOrBlank() guard downstream happily let through.
+        path = deliveryUrl?.let { jellyfinRepository.getBaseUrl() + it },
         channelLayout = channelLayout,
         videoRangeType = videoRangeType,
         height = height,

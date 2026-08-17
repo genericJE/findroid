@@ -5,6 +5,7 @@ import androidx.media3.common.MimeTypes
 import dev.jdtech.jellyfin.models.FindroidChapter
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
+import dev.jdtech.jellyfin.models.FindroidMediaStream
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.FindroidSources
@@ -213,26 +214,13 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             } else {
                 mediaSources[mediaSourceIndex]
             }
-        val externalSubtitles =
-            mediaSource.mediaStreams
-                .filter { mediaStream ->
-                    mediaStream.isExternal &&
-                        mediaStream.type == MediaStreamType.SUBTITLE &&
-                        !mediaStream.path.isNullOrBlank()
-                }
-                .map { mediaStream ->
-                    ExternalSubtitle(
-                        mediaStream.title,
-                        mediaStream.language,
-                        mediaStream.path!!.toUri(),
-                        when (mediaStream.codec) {
-                            "subrip" -> MimeTypes.APPLICATION_SUBRIP
-                            "webvtt" -> MimeTypes.APPLICATION_SUBRIP
-                            "ass" -> MimeTypes.TEXT_SSA
-                            else -> MimeTypes.TEXT_UNKNOWN
-                        },
-                    )
-                }
+        // Only subtitles the server will hand out as a separate file have a delivery URL.
+        val sidecarSubtitles =
+            mediaSource.mediaStreams.filter { mediaStream ->
+                mediaStream.type == MediaStreamType.SUBTITLE && !mediaStream.path.isNullOrBlank()
+            }
+        val externalSubtitles = sidecarSubtitles.filter { it.isExternal }.map { it.toSubtitle() }
+        val embeddedSubtitles = sidecarSubtitles.filterNot { it.isExternal }.map { it.toSubtitle() }
         val trickplayInfo =
             when (this) {
                 is FindroidSources -> {
@@ -260,10 +248,32 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             indexNumber = if (this is FindroidEpisode) indexNumber else null,
             indexNumberEnd = if (this is FindroidEpisode) indexNumberEnd else null,
             externalSubtitles = externalSubtitles,
+            embeddedSubtitles = embeddedSubtitles,
             chapters = chapters.toPlayerChapters(),
             trickplayInfo = trickplayInfo,
+            isLocalSource = mediaSource.type == FindroidSourceType.LOCAL,
         )
     }
+
+    private fun FindroidMediaStream.toSubtitle(): ExternalSubtitle =
+        ExternalSubtitle(
+            title,
+            language,
+            path!!.toUri(),
+            // codec names the SOURCE format, not what arrives. getMediaSources negotiates a
+            // profile offering only srt and ass externally, so the server converts a webvtt track
+            // to srt on delivery — mapping it to TEXT_VTT would hand srt bytes to a WebVTT parser
+            // and render nothing.
+            when (codec) {
+                "subrip",
+                "srt",
+                "webvtt",
+                "vtt" -> MimeTypes.APPLICATION_SUBRIP
+                "ass",
+                "ssa" -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.TEXT_UNKNOWN
+            },
+        )
 
     private fun List<FindroidChapter>.toPlayerChapters(): List<PlayerChapter> {
         return this.map { chapter ->

@@ -220,6 +220,17 @@ class JellyfinRepositoryOfflineImpl(
         quality: DownloadQuality,
     ): String = ""
 
+    override suspend fun getTranscodedHlsUrl(
+        itemId: UUID,
+        mediaSourceId: String,
+        quality: DownloadQuality,
+        playSessionId: String,
+    ): String = ""
+
+    // Deliberately not TODO(): NotImplementedError is an Error, not an Exception, so a caller's
+    // catch would miss it and take the whole player down.
+    override suspend fun stopEncodingProcess(playSessionId: String) = Unit
+
     override suspend fun getSegments(itemId: UUID): List<FindroidSegment> =
         withContext(Dispatchers.IO) { database.getSegments(itemId).map { it.toFindroidSegment() } }
 
