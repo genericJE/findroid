@@ -160,7 +160,7 @@ class DownloaderImpl(
                 }
             }
 
-            val sourceDto = source.toFindroidSourceDto(item.id, path.path.orEmpty())
+            val sourceDto = source.toFindroidSourceDto(item.id, path.path.orEmpty(), quality)
 
             database.insertSource(sourceDto.copy(downloadId = downloadId))
             database.insertUserData(item.toFindroidUserDataDto(jellyfinRepository.getUserId()))

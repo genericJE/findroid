@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyEpisode
 import dev.jdtech.jellyfin.models.FindroidEpisode
+import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
@@ -45,6 +46,17 @@ fun EpisodeCard(
 
     // Only entries that still have work to do get an indicator; a finished one is already
     // covered by the downloaded badge.
+    // What the downloaded copy actually is. Null for a remote-only item, and for anything
+    // downloaded before the quality was recorded.
+    val downloadedQuality =
+        episode.sources
+            .firstOrNull { it.type == FindroidSourceType.LOCAL }
+            ?.downloadQuality
+            ?.let { quality ->
+                if (quality.isOriginal) stringResource(CoreR.string.download_quality_original)
+                else quality.label
+            }
+
     val activeEntry = downloadEntry?.takeIf { !it.status.isTerminal }
     val entryProgress =
         activeEntry
@@ -85,6 +97,14 @@ fun EpisodeCard(
                 if (activeEntry != null) DownloadingBadge(progress = entryProgress)
                 if (episode.isDownloaded()) DownloadedBadge()
                 if (episode.played) PlayedBadge()
+            }
+            if (downloadedQuality != null) {
+                DownloadQualityBadge(
+                    text = downloadedQuality,
+                    modifier =
+                        Modifier.align(Alignment.BottomStart)
+                            .padding(MaterialTheme.spacings.small),
+                )
             }
         }
         Spacer(Modifier.width(MaterialTheme.spacings.default / 2))
