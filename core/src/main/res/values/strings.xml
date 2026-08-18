@@ -115,4 +115,5 @@
     <string name="download_quality_original">Original</string>
     <string name="transcode_unavailable">Could not start a transcode on the server</string>
     <string name="download_progress">Downloading… %1$d%%</string>
+    <string name="download_downloading_size">Downloading… %1$s</string>
 </resources>

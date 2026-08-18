@@ -5,8 +5,14 @@ import dev.jdtech.jellyfin.models.UiText
 
 data class DownloaderState(
     val status: Int = 0,
-    /** For a batch this is the progress of the item currently downloading, not of the batch. */
-    val progress: Float = 0f,
+    /**
+     * For a batch this is the progress of the item currently downloading, not of the batch. Null
+     * means there is no percentage to show: a transcode is generated on the fly and served without
+     * a Content-Length, so the total size is unknown for the whole download.
+     */
+    val progress: Float? = 0f,
+    /** Bytes fetched so far. Shown in place of a percentage when [progress] is null. */
+    val bytesDownloaded: Long = 0,
     val errorText: UiText? = null,
     /** 1-based position of the item being downloaded; null for a single item download. */
     val itemsCompleted: Int? = null,

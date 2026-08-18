@@ -54,6 +54,9 @@ class FakeDownloader : Downloader {
 
     private val idToItem = mutableMapOf<Long, UUID>()
 
+    /** Downloads that exist without the queue having started them, as after a restart. */
+    val externalStatuses = mutableMapOf<Long, DownloadInfo>()
+
     override suspend fun downloadItem(
         item: FindroidItem,
         sourceId: String,
@@ -81,6 +84,9 @@ class FakeDownloader : Downloader {
     override suspend fun getProgress(downloadId: Long?): Pair<Int, Int> = Pair(0, 0)
 
     override suspend fun getDownloadInfo(downloadId: Long): DownloadInfo? {
+        externalStatuses[downloadId]?.let {
+            return it
+        }
         val itemId = idToItem[downloadId] ?: return null
         val queued = statuses[itemId]
         val info =
@@ -99,10 +105,10 @@ class FakeDownloader : Downloader {
         const val FAILED = android.app.DownloadManager.STATUS_FAILED
         const val RUNNING = android.app.DownloadManager.STATUS_RUNNING
 
-        fun succeeded() =
-            DownloadInfo(android.app.DownloadManager.STATUS_SUCCESSFUL, 100)
+        fun succeeded() = DownloadInfo(android.app.DownloadManager.STATUS_SUCCESSFUL, 100)
 
-        fun running(progress: Int = 10) = DownloadInfo(RUNNING, progress)
+        fun running(progress: Int = 10, bytes: Long = 1_000) =
+            DownloadInfo(RUNNING, progress, bytesDownloaded = bytes)
 
         fun failed(reason: Int) = DownloadInfo(FAILED, -1, reason)
     }
@@ -113,8 +119,8 @@ class FakeDownloadedSources(
     private val downloaded: MutableSet<Pair<UUID, String>> = mutableSetOf(),
     private val downloadIds: MutableMap<Pair<UUID, String>, Long> = mutableMapOf(),
 ) : DownloadedSources {
-    var downloadIdLookups = 0
-        private set
+    /** Which items had their recorded download id looked up, so tests can be specific. */
+    val downloadIdLookups = mutableListOf<UUID>()
 
     fun markDownloaded(itemId: UUID, sourceId: String) {
         downloaded += itemId to sourceId
@@ -128,7 +134,60 @@ class FakeDownloadedSources(
         (itemId to sourceId) in downloaded
 
     override suspend fun downloadIdFor(itemId: UUID, sourceId: String): Long? {
-        downloadIdLookups++
+        downloadIdLookups += itemId
         return downloadIds[itemId to sourceId]
     }
 }
+
+/** In-memory stand-in for the table the queue mirrors itself into. */
+class FakeDownloadQueueStore(seed: List<PersistedQueueEntry> = emptyList()) : DownloadQueueStore {
+    private val rows = seed.associateByTo(linkedMapOf()) { it.itemId }
+
+    /** Everything currently persisted, in queue order. */
+    val saved: List<PersistedQueueEntry>
+        get() = rows.values.sortedBy { it.position }
+
+    override suspend fun load(): List<PersistedQueueEntry> = saved
+
+    override suspend fun save(entry: PersistedQueueEntry) {
+        rows[entry.itemId] = entry
+    }
+
+    override suspend fun remove(itemId: UUID) {
+        rows.remove(itemId)
+    }
+}
+
+/** Hands back the items a test has registered, and null for anything else. */
+class FakeItemLoader(items: List<TestItem> = emptyList()) : QueuedItemLoader {
+    private val known = items.associateBy { it.id }.toMutableMap()
+
+    fun add(item: TestItem) {
+        known[item.id] = item
+    }
+
+    override suspend fun load(itemId: UUID, type: QueuedItemType) = known[itemId]
+}
+
+/** A persisted row for [item], as a previous run would have left behind. */
+fun persisted(
+    item: TestItem,
+    batchId: UUID,
+    status: DownloadEntryStatus = DownloadEntryStatus.QUEUED,
+    downloadId: Long? = null,
+    position: Long = 0,
+    batchTotal: Int = 1,
+) =
+    PersistedQueueEntry(
+        itemId = item.id,
+        batchId = batchId,
+        itemType = QueuedItemType.EPISODE,
+        sourceId = "source-${item.id}",
+        storageIndex = 0,
+        quality = DownloadQuality.ORIGINAL,
+        status = status,
+        downloadId = downloadId,
+        retries = 0,
+        position = position,
+        batchTotal = batchTotal,
+    )

@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.presentation.film.components
 
 import android.app.DownloadManager
+import android.text.format.Formatter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -36,11 +38,21 @@ import kotlin.math.roundToInt
 
 @Composable
 fun DownloaderCard(state: DownloaderState, onCancelClick: () -> Unit, onRetryClick: () -> Unit) {
+    // Null means the total size is unknown, which is always so for a transcode: the server makes
+    // it on the fly and sends no Content-Length. There is no percentage to draw, so the bar goes
+    // indeterminate and the byte count stands in for it.
+    val progress = state.progress
     val animatedProgress by
         animateFloatAsState(
-            targetValue = state.progress,
+            targetValue = progress ?: 0f,
             animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
         )
+    val downloadedText =
+        if (progress == null && state.bytesDownloaded > 0) {
+            Formatter.formatShortFileSize(LocalContext.current, state.bytesDownloaded)
+        } else {
+            null
+        }
 
     val textColor =
         when (state.status) {
@@ -104,15 +116,28 @@ fun DownloaderCard(state: DownloaderState, onCancelClick: () -> Unit, onRetryCli
                             )
                         }
                     }
-                    Text(
-                        text = animatedProgress.times(100).roundToInt().toString() + "%",
-                        color = textColor,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    when {
+                        progress != null ->
+                            Text(
+                                text = animatedProgress.times(100).roundToInt().toString() + "%",
+                                color = textColor,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        downloadedText != null ->
+                            Text(
+                                text = downloadedText,
+                                color = textColor,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                    }
                 }
                 Spacer(Modifier.height(MaterialTheme.spacings.small))
-                when (state.status) {
-                    DownloadManager.STATUS_PENDING -> {
+                when {
+                    // A bar pinned at zero reads as a stalled download, so anything still moving
+                    // without a known total gets the indeterminate one instead. A paused download
+                    // keeps the static bar: it is not moving, and the label already says so.
+                    state.status == DownloadManager.STATUS_PENDING ||
+                        (progress == null && state.status == DownloadManager.STATUS_RUNNING) -> {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     else -> {
@@ -196,6 +221,25 @@ private fun DownloaderCardBatchPreview() {
                     progress = 0.84f,
                     itemsCompleted = 3,
                     itemsTotal = 13,
+                ),
+            onCancelClick = {},
+            onRetryClick = {},
+        )
+    }
+}
+
+@Composable
+@Preview
+private fun DownloaderCardUnknownSizePreview() {
+    FindroidTheme {
+        DownloaderCard(
+            state =
+                DownloaderState(
+                    status = DownloadManager.STATUS_RUNNING,
+                    progress = null,
+                    bytesDownloaded = 533_725_184,
+                    itemsCompleted = 1,
+                    itemsTotal = 10,
                 ),
             onCancelClick = {},
             onRetryClick = {},

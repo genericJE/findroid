@@ -298,7 +298,12 @@ class DownloaderImpl(
                     totalBytes > 0 -> downloadedBytes.times(100).div(totalBytes).toInt()
                     else -> -1
                 }
-            return DownloadInfo(status = status, progress = progress, reason = reason)
+            return DownloadInfo(
+                status = status,
+                progress = progress,
+                reason = reason,
+                bytesDownloaded = downloadedBytes,
+            )
         }
     }
 

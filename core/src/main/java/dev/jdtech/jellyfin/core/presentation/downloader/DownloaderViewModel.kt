@@ -389,7 +389,7 @@ constructor(
                         _state.emit(
                             DownloaderState(
                                 status = status,
-                                progress = progress.coerceAtLeast(0) / 100f,
+                                progress = progress.takeIf { it >= 0 }?.div(100f),
                             )
                         )
                     }
@@ -486,7 +486,9 @@ internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState 
     // A batch reports the CURRENT item's progress, not a batch average: "downloading episode 3 of
     // 13, 84% of it done" is what a user waiting on a specific episode needs to see. The n/total
     // counter carries the batch-level picture instead.
-    val itemProgress = (active?.progress?.coerceAtLeast(0) ?: 0).div(100f).coerceIn(0f, 1f)
+    // takeIf, not coerceAtLeast: -1 means the size is unknown, and clamping it to 0 would render
+    // an unknown-size transcode as a download stuck at 0% while bytes are in fact arriving.
+    val itemProgress = active?.progress?.takeIf { it >= 0 }?.div(100f)?.coerceIn(0f, 1f)
     // 1-based position of the item being worked on right now.
     val position = (completed + 1).coerceAtMost(denominator)
     val counted = denominator > 1
@@ -502,6 +504,7 @@ internal fun List<DownloadEntry>.toDownloaderState(total: Int): DownloaderState 
         return DownloaderState(
             status = status,
             progress = itemProgress,
+            bytesDownloaded = active.bytesDownloaded,
             itemsCompleted = position.takeIf { counted },
             itemsTotal = denominator.takeIf { counted },
         )

@@ -1,5 +1,6 @@
 package dev.jdtech.jellyfin.presentation.film.components
 
+import android.text.format.Formatter
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -64,10 +66,20 @@ fun EpisodeCard(
             DownloadEntryStatus.PREPARING -> stringResource(CoreR.string.download_pending)
             DownloadEntryStatus.PAUSED -> stringResource(CoreR.string.download_paused)
             DownloadEntryStatus.RUNNING ->
-                if (activeEntry.progress >= 0) {
-                    stringResource(CoreR.string.download_progress, activeEntry.progress)
-                } else {
-                    stringResource(CoreR.string.download_downloading)
+                when {
+                    activeEntry.progress >= 0 ->
+                        stringResource(CoreR.string.download_progress, activeEntry.progress)
+                    // No total size to compute a percentage from, so report what has arrived.
+                    // Without it the row reads the same whether bytes are moving or not.
+                    activeEntry.bytesDownloaded > 0 ->
+                        stringResource(
+                            CoreR.string.download_downloading_size,
+                            Formatter.formatShortFileSize(
+                                LocalContext.current,
+                                activeEntry.bytesDownloaded,
+                            ),
+                        )
+                    else -> stringResource(CoreR.string.download_downloading)
                 }
             else -> null
         }
