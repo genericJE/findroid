@@ -39,7 +39,7 @@ import dev.jdtech.jellyfin.models.User
             FindroidSegmentDto::class,
             FindroidDownloadQueueEntryDto::class,
         ],
-    version = 10,
+    version = 11,
     autoMigrations =
         [
             AutoMigration(from = 2, to = 3),
@@ -67,5 +67,20 @@ val MIGRATION_6_7 =
             db.execSQL(
                 "CREATE TABLE segments (`itemId` TEXT NOT NULL, `type` TEXT NOT NULL, `startTicks` INTEGER NOT NULL, `endTicks` INTEGER NOT NULL, PRIMARY KEY(`itemId`, `type`), FOREIGN KEY(`itemId`) REFERENCES `episodes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
             )
+        }
+    }
+
+/**
+ * Clears the recorded quality of every download so it is measured again.
+ *
+ * The labels written before this were named after the file's height, which understates anything
+ * that is not 16:9 — a 2.39:1 picture at the 1440p tier is 2560x1070 and was labelled "1070p".
+ * Nulling the column is enough to correct them: the backfill worker fills in exactly the rows that
+ * have none, and now names them by tier.
+ */
+val MIGRATION_10_11 =
+    object : Migration(startVersion = 10, endVersion = 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("UPDATE sources SET downloadQuality = NULL")
         }
     }
