@@ -2,13 +2,12 @@ package dev.jdtech.jellyfin.utils
 
 import android.app.DownloadManager
 import dev.jdtech.jellyfin.core.R as CoreR
-import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.DownloadQuality
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.UiText
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,9 +29,18 @@ import timber.log.Timber
  * flight, which means the dispatcher coroutine can double as the progress poller.
  */
 class DownloadQueueImpl(
-    private val database: ServerDatabaseDao,
-    private val appPreferences: AppPreferences,
     private val downloader: Downloader,
+    private val sources: DownloadedSources,
+    /** Read per submit, never cached: the toggle must take effect without an app restart. */
+    private val isSequentialEnabled: () -> Boolean,
+    private val scope: CoroutineScope =
+        CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.Default +
+                CoroutineExceptionHandler { _, e -> Timber.e(e, "Download queue coroutine failed") }
+        ),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
 ) : DownloadQueue {
 
     private class Entry(
@@ -49,16 +57,6 @@ class DownloadQueueImpl(
         val itemId: UUID
             get() = item.id
     }
-
-    // Process lifetime scope; never cancelled, so nothing needs to be injected. The exception
-    // handler is required: an unhandled failure in a child of a bare SupervisorJob is not
-    // swallowed, it reaches the thread's default handler and crashes the app.
-    private val scope =
-        CoroutineScope(
-            SupervisorJob() +
-                Dispatchers.Default +
-                CoroutineExceptionHandler { _, e -> Timber.e(e, "Download queue coroutine failed") }
-        )
 
     private val mutex = Mutex()
 
@@ -92,7 +90,7 @@ class DownloadQueueImpl(
     override suspend fun submit(requests: List<DownloadRequest>): SubmitOutcome {
         // Read per call, never cached: preferences are not reactive in this app, so reading once at
         // construction would make the toggle require an app restart.
-        if (!appPreferences.getValue(appPreferences.downloadSequential)) {
+        if (!isSequentialEnabled()) {
             return SubmitOutcome.Bypassed
         }
         val batchId = UUID.randomUUID()
@@ -199,11 +197,8 @@ class DownloadQueueImpl(
             // Prefer the id the queue knows, falling back to the sources row downloadItem wrote.
             val downloadId =
                 victim.downloadId
-                    ?: withContext(Dispatchers.IO) {
-                        database
-                            .getSources(victim.itemId)
-                            .firstOrNull { it.id == victim.sourceId }
-                            ?.downloadId
+                    ?: withContext(ioDispatcher) {
+                        sources.downloadIdFor(victim.itemId, victim.sourceId)
                     }
             if (downloadId != null) {
                 try {
@@ -345,16 +340,12 @@ class DownloadQueueImpl(
                 }
             if (terminal) return
 
-            delay(POLL_INTERVAL_MS)
+            delay(pollIntervalMs)
         }
     }
 
     private suspend fun isAlreadyDownloaded(entry: Entry): Boolean =
-        withContext(Dispatchers.IO) {
-            database.getSources(entry.itemId).any {
-                it.id == entry.sourceId && !it.path.endsWith(".download")
-            }
-        }
+        withContext(ioDispatcher) { sources.isDownloaded(entry.itemId, entry.sourceId) }
 
     /** Caller holds [mutex]. */
     private fun applyInfoLocked(entry: Entry, info: DownloadInfo?, renamed: Boolean) {
@@ -442,8 +433,8 @@ class DownloadQueueImpl(
             )
     }
 
-    private companion object {
-        const val POLL_INTERVAL_MS = 1_000L
+    companion object {
+        const val DEFAULT_POLL_INTERVAL_MS = 1_000L
         const val IDLE_PRUNE_DELAY_MS = 30_000L
     }
 }

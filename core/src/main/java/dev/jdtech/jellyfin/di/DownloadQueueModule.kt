@@ -6,6 +6,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.utils.DatabaseDownloadedSources
 import dev.jdtech.jellyfin.utils.DownloadQueue
 import dev.jdtech.jellyfin.utils.DownloadQueueImpl
 import dev.jdtech.jellyfin.utils.Downloader
@@ -21,6 +22,12 @@ object DownloadQueueModule {
         appPreferences: AppPreferences,
         downloader: Downloader,
     ): DownloadQueue {
-        return DownloadQueueImpl(serverDatabase, appPreferences, downloader)
+        return DownloadQueueImpl(
+            downloader = downloader,
+            sources = DatabaseDownloadedSources(serverDatabase),
+            isSequentialEnabled = {
+                appPreferences.getValue(appPreferences.downloadSequential)
+            },
+        )
     }
 }
