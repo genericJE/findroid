@@ -291,13 +291,14 @@ class DownloaderImpl(
                 cursor.getLong(
                     cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                 )
+            val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
             val progress =
                 when {
                     status == DownloadManager.STATUS_SUCCESSFUL -> 100
                     totalBytes > 0 -> downloadedBytes.times(100).div(totalBytes).toInt()
                     else -> -1
                 }
-            return DownloadInfo(status = status, progress = progress)
+            return DownloadInfo(status = status, progress = progress, reason = reason)
         }
     }
 

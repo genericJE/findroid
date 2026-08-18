@@ -53,6 +53,7 @@ class DownloadQueueImpl(
         var progress: Int = -1,
         var downloadId: Long? = null,
         var errorText: UiText? = null,
+        var retries: Int = 0,
     ) {
         val itemId: UUID
             get() = item.id
@@ -234,7 +235,13 @@ class DownloadQueueImpl(
                 // Safety net: an entry left non terminal would make selectNextLocked() return null
                 // forever and stall every future download.
                 mutex.withLock {
-                    if (entries[entry.itemId] === entry && !entry.status.isTerminal) {
+                    // QUEUED is deliberate: a retry puts the entry back in line, and forcing that
+                    // to FAILED here would mean the retry never happened.
+                    if (
+                        entries[entry.itemId] === entry &&
+                            !entry.status.isTerminal &&
+                            entry.status != DownloadEntryStatus.QUEUED
+                    ) {
                         entry.status = DownloadEntryStatus.FAILED
                         if (entry.errorText == null) {
                             entry.errorText = UiText.StringResource(CoreR.string.download_failed)
@@ -363,8 +370,19 @@ class DownloadQueueImpl(
                 entry.progress = 100
             }
             info.status == DownloadManager.STATUS_FAILED -> {
-                entry.status = DownloadEntryStatus.FAILED
-                entry.errorText = UiText.StringResource(CoreR.string.download_failed)
+                if (entry.retries < MAX_RETRIES && isWorthRetrying(info.reason)) {
+                    // A transcode answers Accept-Ranges: none, so DownloadManager cannot pick up
+                    // where it left off and reports failure instead. Starting over is the only
+                    // way to finish, and beats leaving the item stranded.
+                    entry.retries++
+                    entry.downloadId = null
+                    entry.progress = -1
+                    entry.status = DownloadEntryStatus.QUEUED
+                    Timber.d("Retrying ${entry.item.name}, attempt ${entry.retries}")
+                } else {
+                    entry.status = DownloadEntryStatus.FAILED
+                    entry.errorText = UiText.StringResource(CoreR.string.download_failed)
+                }
             }
             info.status == DownloadManager.STATUS_PAUSED -> {
                 entry.status = DownloadEntryStatus.PAUSED
@@ -433,8 +451,21 @@ class DownloadQueueImpl(
             )
     }
 
+    /**
+     * Whether a failure is the kind that starting over could fix. A dropped or truncated
+     * connection is; running out of room, or a destination that has gone away, is not — retrying
+     * those just burns the server's transcode budget to fail the same way.
+     */
+    private fun isWorthRetrying(reason: Int): Boolean =
+        reason == DownloadManager.ERROR_CANNOT_RESUME ||
+            reason == DownloadManager.ERROR_HTTP_DATA_ERROR ||
+            reason == DownloadManager.ERROR_TOO_MANY_REDIRECTS ||
+            reason == DownloadManager.ERROR_UNKNOWN ||
+            reason == 0
+
     companion object {
         const val DEFAULT_POLL_INTERVAL_MS = 1_000L
+        const val MAX_RETRIES = 2
         const val IDLE_PRUNE_DELAY_MS = 30_000L
     }
 }

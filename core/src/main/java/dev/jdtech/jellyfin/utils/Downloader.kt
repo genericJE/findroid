@@ -27,5 +27,8 @@ interface Downloader {
     suspend fun getDownloadInfo(downloadId: Long): DownloadInfo?
 }
 
-/** [progress] is 0..100, or -1 while the total size is still unknown. */
-data class DownloadInfo(val status: Int, val progress: Int)
+/**
+ * [progress] is 0..100, or -1 while the total size is still unknown. [reason] is DownloadManager's
+ * COLUMN_REASON, which only means anything for a failed or paused download.
+ */
+data class DownloadInfo(val status: Int, val progress: Int, val reason: Int = 0)
