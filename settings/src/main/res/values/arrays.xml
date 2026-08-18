@@ -7,20 +7,20 @@
     -->
     <string-array name="download_resolutions" translatable="false">
         <item>@string/download_resolution_original</item>
-        <item>4K - 120 Mbps</item>
-        <item>4K - 80 Mbps</item>
-        <item>4K - 60 Mbps</item>
-        <item>4K - 40 Mbps</item>
-        <item>4K - 20 Mbps</item>
-        <item>1440p - 15 Mbps</item>
-        <item>1440p - 10 Mbps</item>
-        <item>1080p - 8 Mbps</item>
-        <item>1080p - 6 Mbps</item>
-        <item>720p - 4 Mbps</item>
-        <item>720p - 3 Mbps</item>
-        <item>720p - 1.5 Mbps</item>
-        <item>480p - 720 kbps</item>
-        <item>360p - 420 kbps</item>
+        <item>120 Mbps</item>
+        <item>80 Mbps</item>
+        <item>60 Mbps</item>
+        <item>40 Mbps</item>
+        <item>20 Mbps</item>
+        <item>15 Mbps</item>
+        <item>10 Mbps</item>
+        <item>8 Mbps</item>
+        <item>6 Mbps</item>
+        <item>4 Mbps</item>
+        <item>3 Mbps</item>
+        <item>1.5 Mbps</item>
+        <item>720 kbps</item>
+        <item>420 kbps</item>
     </string-array>
     <string-array name="download_resolutions_values" translatable="false">
         <item>ORIGINAL</item>

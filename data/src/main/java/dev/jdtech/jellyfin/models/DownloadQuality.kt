@@ -37,20 +37,14 @@ enum class DownloadQuality(
         get() = this == ORIGINAL
 
     /**
-     * The height ceiling, written the usual way. A ceiling and not a promise: the server settles on
-     * whatever resolution the bitrate can carry, so 3 Mbps capped at 720 comes back 1280x640 on 2:1
-     * content. It is shown because it tells the viewer the most they will get for the bitrate.
+     * The bitrate alone, exactly as Jellyfin's own clients name these.
+     *
+     * [maxHeight] is deliberately not shown. It is a ceiling the server is free to fall short of,
+     * and it is also discarded outright whenever the server clamps the width — so pairing it with
+     * the bitrate read as a promise of a resolution that often did not arrive.
      */
-    val resolutionLabel: String
-        get() =
-            when (maxHeight) {
-                2160 -> "4K"
-                else -> "${maxHeight}p"
-            }
-
-    /** Resolution and bitrate together, the way Jellyfin's own client pairs them. */
     val label: String
-        get() = if (isOriginal) "" else "$resolutionLabel - $bitrateLabel"
+        get() = if (isOriginal) "" else bitrateLabel
 
     /**
      * Width to request alongside [maxHeight], derived from the source's own shape.
