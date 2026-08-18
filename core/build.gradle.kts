@@ -27,6 +27,8 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    testOptions { unitTests { isReturnDefaultValues = true } }
 }
 
 dependencies {
@@ -50,4 +52,7 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.slf4j.api)
     implementation(libs.slf4j.android)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
