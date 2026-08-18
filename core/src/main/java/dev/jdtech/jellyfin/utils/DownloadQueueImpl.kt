@@ -33,6 +33,8 @@ class DownloadQueueImpl(
     private val sources: DownloadedSources,
     /** Read per submit, never cached: the toggle must take effect without an app restart. */
     private val isSequentialEnabled: () -> Boolean,
+    /** Raised when work is accepted, so downloads survive the app leaving the screen. */
+    private val onWorkAccepted: () -> Unit,
     private val scope: CoroutineScope =
         CoroutineScope(
             SupervisorJob() +
@@ -137,6 +139,11 @@ class DownloadQueueImpl(
                 publishLocked()
                 result
             }
+        if (outcome is SubmitOutcome.Queued) {
+            // Downloads must keep going with the app off screen, and a transcode cannot be
+            // resumed if the process is frozen and the connection dropped.
+            onWorkAccepted()
+        }
         wake.trySend(Unit)
         return outcome
     }
