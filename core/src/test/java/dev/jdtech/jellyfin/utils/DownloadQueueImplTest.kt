@@ -63,13 +63,26 @@ class DownloadQueueImplTest {
         runCurrent()
     }
 
-    private fun stopQueue() {
-        queueScope?.cancel()
-        queueScope = null
+    /**
+     * runTest, with the queue's scope cancelled inside it and in a finally.
+     *
+     * Both details are load bearing. Inside, because runTest drains the shared scheduler on its way
+     * out and the queue's dispatcher loop never completes, so a cancel after the body has returned
+     * is already too late — @After cannot do this job, it runs after the drain has wedged. And in a
+     * finally, because an assertion throwing part way through would otherwise skip the cancel and
+     * turn a plain test failure into the whole run spinning at full CPU until something kills it.
+     */
+    private fun queueTest(body: suspend TestScope.() -> Unit) = runTest {
+        try {
+            body()
+        } finally {
+            queueScope?.cancel()
+            queueScope = null
+        }
     }
 
     @Test
-    fun `submitting with sequential off leaves the queue untouched`() = runTest {
+    fun `submitting with sequential off leaves the queue untouched`() = queueTest {
         val downloader = FakeDownloader()
         val queue = queue(downloader = downloader, sequential = false)
 
@@ -79,11 +92,10 @@ class DownloadQueueImplTest {
         assertEquals(SubmitOutcome.Bypassed, outcome)
         assertTrue("nothing should have been downloaded", downloader.started.isEmpty())
         assertTrue("no state should be published", queue.state.value.entries.isEmpty())
-        stopQueue()
     }
 
     @Test
-    fun `work accepted raises the foreground service`() = runTest {
+    fun `work accepted raises the foreground service`() = queueTest {
         var raised = 0
         val queue = queue(onWorkAccepted = { raised++ })
 
@@ -91,11 +103,10 @@ class DownloadQueueImplTest {
         settle()
 
         assertEquals(1, raised)
-        stopQueue()
     }
 
     @Test
-    fun `sequential off never raises the foreground service`() = runTest {
+    fun `sequential off never raises the foreground service`() = queueTest {
         var raised = 0
         val queue = queue(sequential = false, onWorkAccepted = { raised++ })
 
@@ -103,11 +114,10 @@ class DownloadQueueImplTest {
         settle()
 
         assertEquals(0, raised)
-        stopQueue()
     }
 
     @Test
-    fun `items download one at a time, in the order submitted`() = runTest {
+    fun `items download one at a time, in the order submitted`() = queueTest {
         val downloader = FakeDownloader()
         val items = List(4) { TestItem(name = "Episode $it") }
         // Each reports running once before finishing, so an overlap would be observable.
@@ -122,11 +132,10 @@ class DownloadQueueImplTest {
 
         assertEquals(items.map { it.id }, downloader.started)
         assertEquals("downloads must not overlap", 1, downloader.peakConcurrent)
-        stopQueue()
     }
 
     @Test
-    fun `an item already on disk is not downloaded again`() = runTest {
+    fun `an item already on disk is not downloaded again`() = queueTest {
         val downloader = FakeDownloader()
         val sources = FakeDownloadedSources()
         val item = TestItem()
@@ -138,11 +147,10 @@ class DownloadQueueImplTest {
 
         assertTrue(downloader.started.isEmpty())
         assertEquals(DownloadEntryStatus.SUCCEEDED, queue.state.value.entries.single().status)
-        stopQueue()
     }
 
     @Test
-    fun `resubmitting live items reports the batch that already owns them`() = runTest {
+    fun `resubmitting live items reports the batch that already owns them`() = queueTest {
         val downloader = FakeDownloader()
         val items = List(2) { TestItem() }
         items.forEach { downloader.statuses[it.id] = mutableListOf(FakeDownloader.running()) }
@@ -156,11 +164,10 @@ class DownloadQueueImplTest {
         assertTrue("the first submit creates the batch", first.isNewBatch)
         assertFalse("the second must not claim a new batch", second.isNewBatch)
         assertEquals("and must point at the owning batch", first.batchId, second.batchId)
-        stopQueue()
     }
 
     @Test
-    fun `cancelling a batch leaves finished downloads alone`() = runTest {
+    fun `cancelling a batch leaves finished downloads alone`() = queueTest {
         val downloader = FakeDownloader()
         val done = TestItem(name = "already finished")
         val running = TestItem(name = "still going")
@@ -178,11 +185,10 @@ class DownloadQueueImplTest {
             done.id in downloader.cancelled,
         )
         assertTrue("the one in flight should be cancelled", running.id in downloader.cancelled)
-        stopQueue()
     }
 
     @Test
-    fun `cancelling never touches an item that was only queued`() = runTest {
+    fun `cancelling never touches an item that was only queued`() = queueTest {
         val downloader = FakeDownloader()
         val sources = FakeDownloadedSources()
         val running = TestItem(name = "in flight")
@@ -204,11 +210,10 @@ class DownloadQueueImplTest {
             "and looking its id up could match an unrelated finished download",
             waiting.id in sources.downloadIdLookups,
         )
-        stopQueue()
     }
 
     @Test
-    fun `an interrupted download is retried, because a transcode cannot resume`() = runTest {
+    fun `an interrupted download is retried, because a transcode cannot resume`() = queueTest {
         val downloader = FakeDownloader()
         val item = TestItem()
         downloader.statuses[item.id] =
@@ -223,11 +228,10 @@ class DownloadQueueImplTest {
 
         assertEquals("it should have been started twice", 2, downloader.started.size)
         assertEquals(DownloadEntryStatus.SUCCEEDED, queue.state.value.entries.single().status)
-        stopQueue()
     }
 
     @Test
-    fun `running out of room is not retried`() = runTest {
+    fun `running out of room is not retried`() = queueTest {
         val downloader = FakeDownloader()
         val item = TestItem()
         downloader.statuses[item.id] =
@@ -239,11 +243,10 @@ class DownloadQueueImplTest {
 
         assertEquals("retrying would fail the same way", 1, downloader.started.size)
         assertEquals(DownloadEntryStatus.FAILED, queue.state.value.entries.single().status)
-        stopQueue()
     }
 
     @Test
-    fun `a failure to start does not stall the rest of the batch`() = runTest {
+    fun `a failure to start does not stall the rest of the batch`() = queueTest {
         val downloader = FakeDownloader()
         val bad = TestItem(name = "cannot start")
         val good = TestItem(name = "fine")
@@ -258,11 +261,10 @@ class DownloadQueueImplTest {
         val entries = queue.state.value.entries.associateBy { it.itemId }
         assertEquals(DownloadEntryStatus.FAILED, entries.getValue(bad.id).status)
         assertEquals(DownloadEntryStatus.SUCCEEDED, entries.getValue(good.id).status)
-        stopQueue()
     }
 
     @Test
-    fun `a queue left by a previous run is picked back up`() = runTest {
+    fun `a queue left by a previous run is picked back up`() = queueTest {
         val downloader = FakeDownloader()
         val batch = UUID.randomUUID()
         val waiting = List(3) { TestItem(name = "Episode $it") }
@@ -283,11 +285,10 @@ class DownloadQueueImplTest {
             waiting.map { it.id },
             downloader.started,
         )
-        stopQueue()
     }
 
     @Test
-    fun `a download still in flight from a previous run is adopted, not started again`() = runTest {
+    fun `a download still in flight from a previous run is adopted, not started again`() = queueTest {
         val downloader = FakeDownloader()
         val batch = UUID.randomUUID()
         val item = TestItem(name = "already downloading")
@@ -312,11 +313,10 @@ class DownloadQueueImplTest {
         val entry = queue.state.value.entries.single()
         assertEquals(DownloadEntryStatus.RUNNING, entry.status)
         assertEquals(77L, entry.downloadId)
-        stopQueue()
     }
 
     @Test
-    fun `a batch that already finished does not come back`() = runTest {
+    fun `a batch that already finished does not come back`() = queueTest {
         val batch = UUID.randomUUID()
         val done = TestItem(name = "finished last time")
         val store =
@@ -333,11 +333,10 @@ class DownloadQueueImplTest {
             queue.state.value.entries.isEmpty(),
         )
         assertTrue("and its rows should be gone", store.saved.isEmpty())
-        stopQueue()
     }
 
     @Test
-    fun `an entry whose item can no longer be loaded is dropped`() = runTest {
+    fun `an entry whose item can no longer be loaded is dropped`() = queueTest {
         val batch = UUID.randomUUID()
         val gone = TestItem(name = "removed from the server")
         val store = FakeDownloadQueueStore(listOf(persisted(gone, batch)))
@@ -349,11 +348,10 @@ class DownloadQueueImplTest {
 
         assertTrue(queue.state.value.entries.isEmpty())
         assertTrue("it would otherwise be retried forever", store.saved.isEmpty())
-        stopQueue()
     }
 
     @Test
-    fun `a queued item is written down so a restart can find it`() = runTest {
+    fun `a queued item is written down so a restart can find it`() = queueTest {
         val store = FakeDownloadQueueStore()
         val downloader = FakeDownloader()
         val items = List(2) { TestItem() }
@@ -369,11 +367,10 @@ class DownloadQueueImplTest {
             items.map { it.id },
             store.saved.map { it.itemId },
         )
-        stopQueue()
     }
 
     @Test
-    fun `cancelling a batch clears what was written down`() = runTest {
+    fun `cancelling a batch clears what was written down`() = queueTest {
         val store = FakeDownloadQueueStore()
         val downloader = FakeDownloader()
         val items = List(2) { TestItem() }
@@ -389,6 +386,47 @@ class DownloadQueueImplTest {
             "a cancelled batch must not come back on the next launch",
             store.saved.isEmpty(),
         )
-        stopQueue()
+    }
+
+    @Test
+    fun `a download already in flight is adopted instead of fetched twice`() = queueTest {
+        val downloader = FakeDownloader()
+        val sources = FakeDownloadedSources()
+        val item = TestItem(name = "already in flight")
+        // A previous run handed this to DownloadManager and recorded the id, then died before the
+        // queue could be written down.
+        sources.recordDownloadId(item.id, "source-${item.id}", 99L)
+        downloader.externalStatuses[99L] = FakeDownloader.running(bytes = 2_000)
+        val queue = queue(downloader = downloader, sources = sources)
+
+        queue.submit(listOf(request(item)))
+        settle()
+
+        assertTrue(
+            "starting it again would leave two copies of the same file on disk",
+            downloader.started.isEmpty(),
+        )
+        val entry = queue.state.value.entries.single()
+        assertEquals(DownloadEntryStatus.RUNNING, entry.status)
+        assertEquals(99L, entry.downloadId)
+    }
+
+    @Test
+    fun `cancelling a single item clears what was written down`() = queueTest {
+        val store = FakeDownloadQueueStore()
+        val downloader = FakeDownloader()
+        val item = TestItem()
+        downloader.statuses[item.id] = mutableListOf(FakeDownloader.running())
+        val queue = queue(downloader = downloader, store = store)
+
+        queue.submit(listOf(request(item)))
+        settle()
+        queue.cancel(setOf(item.id))
+        settle()
+
+        assertTrue(
+            "a cancelled item must not come back on the next launch",
+            store.saved.isEmpty(),
+        )
     }
 }
