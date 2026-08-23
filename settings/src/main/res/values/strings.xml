@@ -34,7 +34,7 @@
     <string name="download_resolution_summary">Download at a lower bitrate to save space. The server transcodes, so these downloads report no progress and start over if interrupted.</string>
     <string name="download_resolution_original">Original</string>
     <string name="download_sequential">Sequential</string>
-    <string name="download_sequential_summary">Download one item at a time so all bandwidth goes to a single download. Seasons are queued in episode order.</string>
+    <string name="download_sequential_summary">Download one item at a time in order.</string>
     <string name="mpv_player_summary">Use the experimental mpv player to play videos. mpv has support for more video, audio and subtitle codecs.</string>
     <string name="gestures">Gestures</string>
     <string name="player_gestures">Player gestures</string>
